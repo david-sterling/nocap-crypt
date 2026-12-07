@@ -57,9 +57,15 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
 
+      # cargo-fuzz has no --locked; fetching with --locked first fails the
+      # job if fuzz/Cargo.lock is out of date.
+      - name: Check fuzz/Cargo.lock
+        working-directory: fuzz
+        run: cargo fetch --locked
+
       - name: Fuzz for ${{ env.SECONDS_PER_TARGET }}s
         working-directory: fuzz
-        run: cargo fuzz run --locked ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET
 
       - name: Upload crash inputs
         if: failure()
