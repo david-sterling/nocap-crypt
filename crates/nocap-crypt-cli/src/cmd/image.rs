@@ -340,24 +340,21 @@ fn aligned_output_size(
 /// identical shape in both operations, kept as a free function over
 /// primitive params since `EncryptArgs`/`DecryptArgs` don't share a type.
 fn resolve_and_report_concurrency(
-    input_path: &Path,
     input_len: u64,
     small_file_threshold: u64,
     pin_to_submission_thread: bool,
     max_workers: Option<usize>,
     reporter: &dyn Reporter,
 ) -> (DispatchInfo, Concurrency) {
-    let sys_info = compute_system_info(input_path);
+    let sys_info = compute_system_info();
     let concurrency = resolve_concurrency(
         input_len,
-        input_path,
         small_file_threshold,
         pin_to_submission_thread,
         max_workers,
     );
     reporter.report(Event::ConcurrencyInfo {
         effective_cores: sys_info.effective_cores,
-        disk_type: format!("{:?}", sys_info.disk_type),
         chunk_sectors: sys_info.chunk_sectors,
         concurrency: format!("{concurrency:?}"),
     });
@@ -512,7 +509,6 @@ fn run_encrypt_impl(
     }
 
     let (sys_info, concurrency) = resolve_and_report_concurrency(
-        &args.input,
         input_len,
         args.small_file_threshold,
         args.pin_to_submission_thread,
@@ -624,7 +620,6 @@ fn run_decrypt_impl(
     let input_len = stat_input_len(&args.input, reporter)?;
 
     let (sys_info, concurrency) = resolve_and_report_concurrency(
-        &args.input,
         input_len,
         args.small_file_threshold,
         args.pin_to_submission_thread,

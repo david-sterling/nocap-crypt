@@ -19,16 +19,12 @@ pub enum Event {
     HardwareAccelPath {
         description: String,
     },
-    /// System info + the resolved concurrency mode. Renamed from the
-    /// old "WorkerHeuristic" shape: as of the dm-crypt-modeled
-    /// concurrency redesign, `effective_cores`/`disk_type` are
-    /// reported for transparency but no longer imply a worker count
-    /// was computed from them by default — `concurrency` states the
-    /// actual resolved mode (`Synchronous` / `GlobalPool` /
-    /// `Fixed(n)`).
+    /// System info + the resolved concurrency mode. `effective_cores`
+    /// is reported for transparency, not because a worker count was
+    /// computed from it — `concurrency` states the actual resolved
+    /// mode (`Synchronous` / `GlobalPool` / `Fixed(n)`).
     ConcurrencyInfo {
         effective_cores: usize,
-        disk_type: String,
         chunk_sectors: u64,
         concurrency: String,
     },
@@ -182,11 +178,10 @@ pub(crate) fn format_human(event: &Event) -> String {
         Event::HardwareAccelPath { description } => format!("hw accel: {description}"),
         Event::ConcurrencyInfo {
             effective_cores,
-            disk_type,
             chunk_sectors,
             concurrency,
         } => format!(
-            "concurrency: {concurrency} (cores={effective_cores}, disk={disk_type}, chunk_sectors={chunk_sectors})"
+            "concurrency: {concurrency} (cores={effective_cores}, chunk_sectors={chunk_sectors})"
         ),
         Event::AlignmentStatus {
             path,
@@ -341,7 +336,6 @@ mod tests {
             },
             Event::ConcurrencyInfo {
                 effective_cores: 4,
-                disk_type: "Ssd".into(),
                 chunk_sectors: 8,
                 concurrency: "GlobalPool".into(),
             },

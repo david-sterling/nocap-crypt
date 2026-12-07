@@ -133,7 +133,6 @@ mod tests {
             },
             Event::ConcurrencyInfo {
                 effective_cores: 4,
-                disk_type: "Ssd".into(),
                 chunk_sectors: 8,
                 concurrency: "GlobalPool".into(),
             },

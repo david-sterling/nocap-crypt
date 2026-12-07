@@ -27,8 +27,6 @@
 //!   treats its own tunables as opt-in deviations from the
 //!   auto-balanced default, not the normal path.
 
-use std::path::Path;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Concurrency {
     /// No rayon pool at all — process every range on the calling
@@ -51,14 +49,9 @@ pub enum Concurrency {
 /// chunks.
 pub const DEFAULT_SMALL_FILE_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Resolve which concurrency mode applies. `path` is accepted for
-/// signature symmetry with the rest of this crate's disk-aware
-/// functions but isn't consulted here — disk type no longer feeds the
-/// worker-count decision (see module docs); it remains available via
-/// `heuristic::compute` for reporting.
+/// Resolve which concurrency mode applies.
 pub fn resolve(
     file_size: u64,
-    _path: &Path,
     small_file_threshold: u64,
     pin_to_submission_thread: bool,
     max_workers_override: Option<usize>,
@@ -75,21 +68,9 @@ pub fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn dummy_path() -> PathBuf {
-        std::env::temp_dir()
-    }
-
     #[test]
     fn small_file_is_synchronous_even_with_override() {
-        let mode = resolve(
-            1024,
-            &dummy_path(),
-            DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
-            false,
-            Some(8),
-        );
+        let mode = resolve(1024, DEFAULT_SMALL_FILE_THRESHOLD_BYTES, false, Some(8));
         assert_eq!(mode, Concurrency::Synchronous);
     }
 
@@ -97,7 +78,6 @@ mod tests {
     fn pin_to_submission_thread_forces_synchronous_on_large_file() {
         let mode = resolve(
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES * 10,
-            &dummy_path(),
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             true,
             None,
@@ -109,7 +89,6 @@ mod tests {
     fn large_file_no_override_uses_global_pool() {
         let mode = resolve(
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES * 10,
-            &dummy_path(),
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             false,
             None,
@@ -121,7 +100,6 @@ mod tests {
     fn large_file_with_override_uses_fixed() {
         let mode = resolve(
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES * 10,
-            &dummy_path(),
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             false,
             Some(6),
@@ -133,7 +111,6 @@ mod tests {
     fn a_typical_150mb_image_is_not_bypassed_by_default() {
         let mode = resolve(
             150 * 1024 * 1024,
-            &dummy_path(),
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             false,
             None,
@@ -145,7 +122,6 @@ mod tests {
     fn zero_override_is_clamped_to_one() {
         let mode = resolve(
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES * 10,
-            &dummy_path(),
             DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             false,
             Some(0),
