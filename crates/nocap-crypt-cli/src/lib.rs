@@ -42,9 +42,12 @@ pub struct Cli {
     /// Wins over every other flag below.
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
+    /// Informative human output. This is already the default, so the
+    /// flag changes nothing; it is accepted so a script can say what it
+    /// wants explicitly.
     #[arg(short = 'v', long, global = true)]
     verbose: bool,
-    /// Implies verbose; adds narration/explanations.
+    /// The default output plus narration explaining each step.
     #[arg(long, global = true)]
     didactic: bool,
     /// The Boss Key: sterile enterprise-log output, no MUGA/4chan UI,
