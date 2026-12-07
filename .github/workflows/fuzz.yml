@@ -65,7 +65,9 @@ jobs:
 
       - name: Fuzz for ${{ env.SECONDS_PER_TARGET }}s
         working-directory: fuzz
-        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET
+        # Explicit target: the prebuilt cargo-fuzz binary is a musl build and
+        # would otherwise default to x86_64-unknown-linux-musl (no ASan there).
+        run: cargo fuzz run --target x86_64-unknown-linux-gnu ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET
 
       - name: Upload crash inputs
         if: failure()
