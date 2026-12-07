@@ -84,12 +84,13 @@ fn dispatch_with_progress(
     } else {
         let progress = LiveProgress::start(
             job.progress_total_bytes,
+            job.ranges.len(),
             context,
             show_progress,
             reporter.progress_flavor(),
             no_color,
         );
-        let progress_counter: Option<&AtomicU64> = progress.as_ref().map(|p| p.counter().as_ref());
+        let observer = progress.as_ref().map(|p| p.observer());
         let result = process_ranges(
             job.input_file,
             job.output_file,
@@ -98,7 +99,7 @@ fn dispatch_with_progress(
             job.real_data_len,
             job.concurrency,
             job.encrypt,
-            progress_counter,
+            observer,
         );
         if let Some(p) = progress {
             p.finish();

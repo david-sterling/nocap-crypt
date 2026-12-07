@@ -1,27 +1,30 @@
 //! Live progress display driven by real, in-flight work. A shared
-//! atomic counter is incremented by
+//! [`BlockMap`] is updated by
 //! `nocap-crypt-worker::process_ranges`/`nocap-crypt-bench::run` as each
-//! sector range actually finishes; a side thread polls that counter
+//! sector range starts and finishes; a side thread polls it
 //! and drives both the real `indicatif` metrics (percent, elapsed,
 //! bytes/sec, ETA — all genuine, computed from real completed bytes)
 //! and a cosmetic cycling animation on top (agency cap + pose, escalating
 //! through a "hands up" and "cap lift" reveal near completion) — flavor
 //! text only, same spirit as `--redpill`, never a substitute for real
-//! numbers. The animation frames themselves live in [`ascii_frames`];
+//! numbers. Beside the art, [`sector_map`] draws which blocks are
+//! sealed and which are being ciphered this instant, from the same
+//! `BlockMap`. The animation frames themselves live in [`ascii_frames`];
 //! the [`nocap_crypt_ui::ProgressFlavor::Didactic`] rotating captions
 //! live in [`didactic_lines`] — split out so this file stays about the
 //! actual progress mechanism, not the flavor content layered on it.
 
 mod ascii_frames;
 mod didactic_lines;
+mod sector_map;
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use indicatif::{ProgressBar, ProgressStyle};
 use nocap_crypt_ui::ProgressFlavor;
+use nocap_crypt_worker::{BlockMap, RangeObserver};
 use rand::seq::IndexedRandom;
 
 use ascii_frames::{
@@ -29,6 +32,7 @@ use ascii_frames::{
     TOTAL_MIN_ANIMATION_TICKS,
 };
 use didactic_lines::{didactic_line_for, DIDACTIC_FINISH_LINE};
+use sector_map::{compose, grid_cols_for, render_panel, Stats, Tracker, GRID_ROWS};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(120);
 
@@ -39,7 +43,11 @@ enum FinalEnding {
 }
 
 pub struct LiveProgress {
-    counter: Arc<AtomicU64>,
+    map: Arc<BlockMap>,
+    /// Sector-map grid width, or `None` when the map isn't drawn
+    /// (not the Meme flavor, or the terminal is too narrow for it).
+    grid_cols: Option<usize>,
+    context: String,
     bar: ProgressBar,
     handle: Option<JoinHandle<()>>,
     flavor: ProgressFlavor,
@@ -54,7 +62,8 @@ pub struct LiveProgress {
 }
 
 impl LiveProgress {
-    /// Start a live bar over `total_bytes`, labeled with `context`
+    /// Start a live bar over `total_bytes` split into `total_blocks`
+    /// dispatch ranges (what `chunk_ranges` returned), labeled with `context`
     /// (e.g. `"encrypt / aes-xts-plain64"`) as the ALGORITHM/technical
     /// line (or, under [`ProgressFlavor::Sterile`], as the bar's own
     /// label). Returns `None` (no display, no thread spawned) when
@@ -68,6 +77,7 @@ impl LiveProgress {
     /// the color does not.
     pub fn start(
         total_bytes: u64,
+        total_blocks: usize,
         context: impl Into<String>,
         enabled: bool,
         flavor: ProgressFlavor,
@@ -90,9 +100,16 @@ impl LiveProgress {
             FinalEnding::TinfoilHat
         };
 
-        let counter = Arc::new(AtomicU64::new(0));
+        let grid_cols = match flavor {
+            ProgressFlavor::Meme => grid_cols_for(console::Term::stderr().size().1 as usize),
+            ProgressFlavor::Sterile | ProgressFlavor::Didactic => None,
+        };
+        let map = Arc::new(BlockMap::new(
+            total_blocks,
+            grid_cols.map_or(1, |cols| cols * GRID_ROWS),
+        ));
         let bar = ProgressBar::new(total_bytes);
-        let context = context.into();
+        let context: String = context.into();
 
         match flavor {
             ProgressFlavor::Sterile => {
@@ -101,7 +118,7 @@ impl LiveProgress {
                 ) {
                     bar.set_style(style.progress_chars("#>-"));
                 }
-                bar.set_prefix(context);
+                bar.set_prefix(context.clone());
             }
             ProgressFlavor::Meme => {
                 let template = if no_color {
@@ -112,8 +129,19 @@ impl LiveProgress {
                 if let Ok(style) = ProgressStyle::with_template(template) {
                     bar.set_style(style.progress_chars("██░"));
                 }
-                bar.set_prefix(context);
-                bar.set_message(colorize(frame_for(0.0, 0, hands_up_tag), no_color));
+                bar.set_prefix(context.clone());
+                let mut tracker = Tracker::new(map.cells());
+                bar.set_message(colorize(
+                    meme_frame(
+                        frame_for(0.0, 0, hands_up_tag),
+                        &map,
+                        &mut tracker,
+                        grid_cols,
+                        0,
+                        &context,
+                    ),
+                    no_color,
+                ));
             }
             ProgressFlavor::Didactic => {
                 let template = if no_color {
@@ -124,26 +152,35 @@ impl LiveProgress {
                 if let Ok(style) = ProgressStyle::with_template(template) {
                     bar.set_style(style.progress_chars("██░"));
                 }
-                bar.set_prefix(context);
+                bar.set_prefix(context.clone());
                 bar.set_message(colorize(didactic_line_for(0).to_string(), no_color));
             }
         }
 
         let handle = {
-            let counter = Arc::clone(&counter);
+            let map = Arc::clone(&map);
             let bar = bar.clone();
             let tag = hands_up_tag;
+            let context = context.clone();
             std::thread::spawn(move || {
                 let mut tick: u64 = 0;
+                let mut tracker = Tracker::new(map.cells());
                 loop {
-                    let done = counter.load(Ordering::Relaxed).min(total_bytes);
+                    let done = map.bytes_done().min(total_bytes);
                     let real_percent = (done as f64 / total_bytes as f64) * 100.0;
                     bar.set_position(done);
                     match flavor {
                         ProgressFlavor::Meme => {
                             let display_percent = real_percent.min(cosmetic_percent_cap(tick));
                             bar.set_message(colorize(
-                                frame_for(display_percent, tick, tag),
+                                meme_frame(
+                                    frame_for(display_percent, tick, tag),
+                                    &map,
+                                    &mut tracker,
+                                    grid_cols,
+                                    tick,
+                                    &context,
+                                ),
                                 no_color,
                             ));
                         }
@@ -172,7 +209,9 @@ impl LiveProgress {
         };
 
         Some(Self {
-            counter,
+            map,
+            grid_cols,
+            context,
             bar,
             handle: Some(handle),
             flavor,
@@ -182,10 +221,10 @@ impl LiveProgress {
         })
     }
 
-    /// The counter to hand to `process_ranges`/`bench::run` as the
-    /// `progress` argument.
-    pub fn counter(&self) -> &Arc<AtomicU64> {
-        &self.counter
+    /// What to hand to `process_ranges`/`bench::run` as the `progress`
+    /// argument.
+    pub fn observer(&self) -> &dyn RangeObserver {
+        self.map.as_ref()
     }
 
     /// Call once the real work is done: waits for the display thread to
@@ -211,6 +250,17 @@ impl LiveProgress {
                     FinalEnding::BareHead => final_reveal(),
                     FinalEnding::TinfoilHat => tinfoil_hat(),
                 };
+                // Sampled after the workers are done, so this is the
+                // map's true final state; a fresh tracker has no heat,
+                // so every finished cell reads as sealed.
+                let ending = meme_frame(
+                    ending,
+                    &self.map,
+                    &mut Tracker::new(self.map.cells()),
+                    self.grid_cols,
+                    0,
+                    &self.context,
+                );
                 self.bar.finish_with_message(colorize(
                     format!(
                         "{ending}\n\n[\u{2713}] GLOWIES EVADED.\n[\u{2713}] KERNEL BYPASSED.\n[\u{2713}] USERSPACE SECURED.\n\n{quote}",
@@ -221,6 +271,35 @@ impl LiveProgress {
             }
         }
     }
+}
+
+/// The Meme flavor's message: `art` alone when there's no room for the
+/// sector map (`grid_cols` is `None`), otherwise `art` with the map
+/// sampled from `map` drawn to its right.
+fn meme_frame(
+    art: String,
+    map: &BlockMap,
+    tracker: &mut Tracker,
+    grid_cols: Option<usize>,
+    tick: u64,
+    label: &str,
+) -> String {
+    let Some(cols) = grid_cols else {
+        return art;
+    };
+    let frame = tracker.sample(map);
+    let panel = render_panel(
+        &frame.cells,
+        cols,
+        tick,
+        &Stats {
+            blocks_done: map.blocks_done(),
+            total_blocks: map.total_blocks() as u64,
+            live_blocks: frame.live_blocks,
+            label,
+        },
+    );
+    compose(&art, &panel)
 }
 
 /// Strip every `\x1b[...m` ANSI color/style code from `text` when

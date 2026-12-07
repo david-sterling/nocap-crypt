@@ -94,15 +94,18 @@ pub fn run_bench(
         // lines yet (see docs/ci-mode-plan.md open question #4), so it
         // just skips live progress entirely under CI and relies on the
         // PhaseTiming line reported per worker count below.
+        // Same block count `nocap_crypt_bench::run` gets from
+        // `chunk_ranges` for these parameters.
+        let chunk_bytes = args.chunk_sectors.max(1) * nocap_crypt_core::SECTOR_SIZE as u64;
         let progress = LiveProgress::start(
             data_len_bytes,
+            data_len_bytes.div_ceil(chunk_bytes) as usize,
             format!("bench(workers={worker_count}) / {}", spec.as_str()),
             show_progress && !reporter.ci_mode(),
             reporter.progress_flavor(),
             no_color,
         );
-        let progress_counter = progress.as_ref().map(|p| p.counter().as_ref());
-        let result = run(&params, progress_counter);
+        let result = run(&params, progress.as_ref().map(|p| p.observer()));
         if let Some(p) = progress {
             p.finish();
         }
