@@ -24,6 +24,24 @@ updates:
     commit-message:
       prefix: "cargo"
 
+
+  # fuzz/ is its own workspace with its own Cargo.lock.
+  - package-ecosystem: "cargo"
+    directory: "/fuzz"
+    schedule:
+      interval: "weekly"
+    groups:
+      fuzz-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    labels:
+      - "dependencies"
+      - "rust"
+    commit-message:
+      prefix: "fuzz"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

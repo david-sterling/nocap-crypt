@@ -59,9 +59,11 @@ mod tests {
         let info = crypto_backend_info();
         assert!(info
             .cipher_specs_compiled_in
-            .contains(&"aes-xts-plain64".to_string()));
+            .iter()
+            .any(|s| s == "aes-xts-plain64"));
         assert!(info
             .cipher_specs_compiled_in
-            .contains(&"aes-cbc-essiv:sha256".to_string()));
+            .iter()
+            .any(|s| s == "aes-cbc-essiv:sha256"));
     }
 }

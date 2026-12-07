@@ -170,7 +170,9 @@ fn cbc_essiv_crypt_range(
 ) {
     let sectors = buf.len() / SECTOR_SIZE;
     for s in 0..sectors {
-        let sector_index = first_sector + s as u64;
+        // plain64 is a 64-bit sector number that wraps, the same as the
+        // kernel and as the XTS path (`tweak_fn` truncates to u64).
+        let sector_index = first_sector.wrapping_add(s as u64);
         let sector_buf = &mut buf[s * SECTOR_SIZE..(s + 1) * SECTOR_SIZE];
 
         macro_rules! run {
@@ -312,6 +314,31 @@ mod tests {
         assert_ne!(buf, plaintext);
         engine.decrypt_range(7, &mut buf);
         assert_eq!(buf, plaintext);
+    }
+
+    /// Found by fuzz/fuzz_targets/sector_roundtrip.rs: a range that runs past
+    /// sector u64::MAX overflowed (panic in debug) on the CBC-ESSIV path.
+    /// Both modes must wrap, and a range must match sector-by-sector.
+    #[test]
+    fn range_crossing_u64_max_wraps_like_per_sector() {
+        for (name, key_len) in [("aes-cbc-essiv:sha256", 32), ("aes-xts-plain64", 64)] {
+            let spec = CipherSpec::parse(name).unwrap();
+            let key: Vec<u8> = (0..key_len).map(|i| i as u8 ^ 0x5a).collect();
+            let engine = SectorEngine::new(spec, &key).unwrap();
+            let plaintext: Vec<u8> = (0..SECTOR_SIZE * 3).map(|i| (i * 7) as u8).collect();
+
+            let mut whole = plaintext.clone();
+            engine.encrypt_range(u64::MAX - 1, &mut whole);
+
+            let mut piecewise = plaintext.clone();
+            for (i, sector) in piecewise.chunks_mut(SECTOR_SIZE).enumerate() {
+                engine.encrypt_range((u64::MAX - 1).wrapping_add(i as u64), sector);
+            }
+            assert_eq!(whole, piecewise, "{name}");
+
+            engine.decrypt_range(u64::MAX - 1, &mut whole);
+            assert_eq!(whole, plaintext, "{name}");
+        }
     }
 
     #[test]
