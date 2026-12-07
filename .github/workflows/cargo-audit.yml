@@ -6,11 +6,10 @@ on:
     paths:
       - "**/Cargo.toml"
       - "**/Cargo.lock"
+  # No paths filter on PRs: this is a required check, and a required check
+  # that is skipped by a filter never reports and blocks the merge.
   pull_request:
     branches: [main]
-    paths:
-      - "**/Cargo.toml"
-      - "**/Cargo.lock"
   schedule:
     - cron: "0 6 * * 1"
 
