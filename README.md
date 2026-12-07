@@ -1,4 +1,9 @@
 [![blazingly fast](https://www.blazingly.fast/api/badge.svg?repo=david-sterling%2Fnocap-crypt)](https://www.blazingly.fast)
+[![CI](https://github.com/david-sterling/nocap-crypt/actions/workflows/ci.yml/badge.svg)](https://github.com/david-sterling/nocap-crypt/actions/workflows/ci.yml)
+[![cargo-audit](https://github.com/david-sterling/nocap-crypt/actions/workflows/cargo-audit.yml/badge.svg)](https://github.com/david-sterling/nocap-crypt/actions/workflows/cargo-audit.yml)
+[![CodeQL](https://github.com/david-sterling/nocap-crypt/actions/workflows/codeql.yml/badge.svg)](https://github.com/david-sterling/nocap-crypt/actions/workflows/codeql.yml)
+[![Dependency Review](https://github.com/david-sterling/nocap-crypt/actions/workflows/dependency-review.yml/badge.svg)](https://github.com/david-sterling/nocap-crypt/actions/workflows/dependency-review.yml)
+[![Release](https://github.com/david-sterling/nocap-crypt/actions/workflows/release.yml/badge.svg)](https://github.com/david-sterling/nocap-crypt/actions/workflows/release.yml)
 
 # 🧢 nocap-crypt: Make Userspace Great Again (MUGA)
 
