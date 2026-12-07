@@ -76,6 +76,7 @@ fn decrypt_args_from_env() -> Result<DecryptArgs, String> {
             .unwrap_or(DEFAULT_SMALL_FILE_THRESHOLD_BYTES),
         pin_to_submission_thread: optional_bool("NOCAP_CRYPT_PIN_TO_SUBMISSION_THREAD")?
             .unwrap_or(false),
+        plaintext_len: optional_parsed("NOCAP_CRYPT_PLAINTEXT_LEN")?,
     })
 }
 
