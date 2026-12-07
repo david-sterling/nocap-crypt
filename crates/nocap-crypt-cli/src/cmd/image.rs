@@ -22,6 +22,10 @@ use crate::exitcode::ExitCode;
 use crate::keyload::{load_key_file, resolve_cipher_spec, CipherArg, KeyFormatArg};
 use crate::progress::LiveProgress;
 
+/// Read size for the post-encrypt entropy pass. Only the whole-stream
+/// figures are reported, so this is a buffer size, not a resolution.
+const ENTROPY_WINDOW_BYTES: usize = 1024 * 1024;
+
 /// Everything `dispatch_with_progress`/`transfer_and_report_timing`
 /// need to run one transfer, grouped into named fields instead of a
 /// long positional parameter list of same-typed values. `Copy` since
@@ -556,12 +560,19 @@ fn run_encrypt_impl(
     )?;
 
     if input_len > 0 {
-        if let Ok(ciphertext) = std::fs::read(&args.output) {
-            let real = &ciphertext[..(input_len as usize).min(ciphertext.len())];
-            let bits_per_byte = nocap_crypt_entropy::shannon_entropy(real);
+        // Streamed in fixed windows over the real-data prefix
+        // (`input_len`, not the alignment padding): reading the whole
+        // ciphertext into memory here scaled RAM with image size, which
+        // is what gets a CI pod with a memory limit OOM-killed.
+        let scored = std::fs::File::open(&args.output).and_then(|f| {
+            use std::io::Read;
+            nocap_crypt_entropy::analyze_stream(f.take(input_len), ENTROPY_WINDOW_BYTES)
+        });
+        if let Ok(report) = scored {
+            let bits_per_byte = report.overall_shannon_bits_per_byte;
             reporter.report(Event::EntropyScore {
                 bits_per_byte,
-                chi_square_uniform_95: nocap_crypt_entropy::is_uniform(real, 1.645),
+                chi_square_uniform_95: report.is_uniform(1.645),
             });
             if reporter.narrates() {
                 reporter.report(Event::Narration {

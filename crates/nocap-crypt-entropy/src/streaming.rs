@@ -6,7 +6,7 @@
 
 use std::io::{self, Read};
 
-use crate::chisquare::chi_square_statistic;
+use crate::chisquare::{chi_square_critical_approx, chi_square_statistic, DEGREES_OF_FREEDOM};
 use crate::shannon::shannon_entropy;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,10 +22,22 @@ pub struct WindowScore {
 pub struct StreamEntropyReport {
     pub windows: Vec<WindowScore>,
     pub overall_shannon_bits_per_byte: f64,
+    /// Chi-square statistic of the whole stream's byte histogram
+    /// against uniform (255 degrees of freedom).
+    pub overall_chi_square: f64,
     pub total_bytes: u64,
 }
 
 impl StreamEntropyReport {
+    /// Whole-stream equivalent of [`crate::is_uniform`]: true if the
+    /// byte distribution is not distinguishable from uniform at the
+    /// confidence `z` stands for (1.645 for ~95%). An empty stream is
+    /// not uniform: there is nothing to vouch for.
+    pub fn is_uniform(&self, z: f64) -> bool {
+        self.total_bytes > 0
+            && self.overall_chi_square <= chi_square_critical_approx(DEGREES_OF_FREEDOM, z)
+    }
+
     /// The weakest window — the figure a CI gate should actually check,
     /// since it's the one a localized plaintext leak would depress.
     pub fn min_window_entropy(&self) -> Option<f64> {
@@ -91,9 +103,23 @@ pub fn analyze_stream<R: Read>(
             .sum()
     };
 
+    let overall_chi_square = if total_bytes == 0 {
+        0.0
+    } else {
+        let expected = total_bytes as f64 / 256.0;
+        global_counts
+            .iter()
+            .map(|&c| {
+                let diff = c as f64 - expected;
+                diff * diff / expected
+            })
+            .sum()
+    };
+
     Ok(StreamEntropyReport {
         windows,
         overall_shannon_bits_per_byte,
+        overall_chi_square,
         total_bytes,
     })
 }
@@ -113,6 +139,33 @@ fn read_full<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<usize> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn overall_figures_match_the_whole_buffer_functions() {
+        // A deterministic, roughly uniform sequence spanning several
+        // windows plus a short tail.
+        let mut state = 0x1234_5678_9abc_def0u64;
+        let data: Vec<u8> = (0..4096 * 5 + 77)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+        let report = analyze_stream(Cursor::new(data.clone()), 4096).unwrap();
+        assert!((report.overall_chi_square - chi_square_statistic(&data)).abs() < 1e-6);
+        assert!((report.overall_shannon_bits_per_byte - shannon_entropy(&data)).abs() < 1e-9);
+        assert_eq!(report.is_uniform(1.645), crate::is_uniform(&data, 1.645));
+    }
+
+    #[test]
+    fn constant_stream_is_not_uniform_and_neither_is_an_empty_one() {
+        let report = analyze_stream(Cursor::new(vec![0u8; 8192]), 4096).unwrap();
+        assert!(!report.is_uniform(1.645));
+        let empty = analyze_stream(Cursor::new(Vec::<u8>::new()), 4096).unwrap();
+        assert!(!empty.is_uniform(1.645));
+    }
 
     #[test]
     fn empty_stream_has_no_windows() {
