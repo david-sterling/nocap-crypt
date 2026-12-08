@@ -42,9 +42,12 @@ pub struct Cli {
     /// Wins over every other flag below.
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
+    /// Informative human output. This is already the default, so the
+    /// flag changes nothing; it is accepted so a script can say what it
+    /// wants explicitly.
     #[arg(short = 'v', long, global = true)]
     verbose: bool,
-    /// Implies verbose; adds narration/explanations.
+    /// The default output plus narration explaining each step.
     #[arg(long, global = true)]
     didactic: bool,
     /// The Boss Key: sterile enterprise-log output, no MUGA/4chan UI,
@@ -57,6 +60,16 @@ pub struct Cli {
     /// subcommand is given — parameters sourced from NOCAP_CRYPT_*
     /// environment variables. Wins over --governance, --redpill, and
     /// --didactic (but not -q).
+    ///
+    /// Variables for the no-subcommand form. Required:
+    /// NOCAP_CRYPT_OPERATION (encrypt or decrypt), NOCAP_CRYPT_INPUT,
+    /// NOCAP_CRYPT_OUTPUT, NOCAP_CRYPT_KEY_FILE. Optional, same meaning
+    /// as the flag of the same name: NOCAP_CRYPT_CIPHER,
+    /// NOCAP_CRYPT_KEY_SIZE, NOCAP_CRYPT_KEY_FORMAT,
+    /// NOCAP_CRYPT_MAX_WORKERS, NOCAP_CRYPT_SMALL_FILE_THRESHOLD,
+    /// NOCAP_CRYPT_PIN_TO_SUBMISSION_THREAD; encrypt only:
+    /// NOCAP_CRYPT_ALIGN_BLOCK_SIZE, NOCAP_CRYPT_ALIGN_EXTRA_BLOCK;
+    /// decrypt only: NOCAP_CRYPT_PLAINTEXT_LEN.
     #[arg(long, global = true)]
     ci: bool,
     #[arg(long, value_enum, default_value = "text", global = true)]
