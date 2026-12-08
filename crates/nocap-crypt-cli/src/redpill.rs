@@ -1,11 +1,12 @@
 //! `--redpill`: purely cosmetic easter egg, no bearing on real behavior.
-//! Interactive pill choice per the marketing spec — blue pill mocks the
+//! Runs only when `--redpill` is given with no subcommand (see
+//! `lib.rs`). Interactive pill choice per the marketing spec — blue pill mocks the
 //! kernel-privileged path, red pill runs a short fake hardware
 //! animation. The "STATE MATRIX" bytes below are static/synthetic, same
 //! principle as `nocap-crypt-ui::sbox`'s demo byte: illustrative
 //! only, never real key/plaintext material.
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -64,11 +65,16 @@ pub fn run(quiet: bool) -> ExitCode {
     }
 
     println!("{INTRO}");
-    print!("pick your architecture [r/b]: ");
-    let _ = io::stdout().flush();
 
+    // Only ask when someone is there to answer: with stdin piped or
+    // closed (a script, a CI step) a prompt would hang the caller, so
+    // the red pill is taken for them.
     let mut input = String::new();
-    let _ = io::stdin().read_line(&mut input);
+    if io::stdin().is_terminal() {
+        print!("pick your architecture [r/b]: ");
+        let _ = io::stdout().flush();
+        let _ = io::stdin().read_line(&mut input);
+    }
     let choice = input
         .trim()
         .chars()

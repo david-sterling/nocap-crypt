@@ -35,13 +35,13 @@ The kernel elites have been lying to you. They want you to believe you need `--p
 * 🚀 **Zero Kernel Dependencies:** Bypasses `dm-crypt` entirely. Runs flawlessly in completely unprivileged Docker/Podman containers.
 * 🌪️ **Hardware Accelerated:** Detects your architecture and aggressively utilizes CPU instructions (`AES-NI` for x86_64, `ARMv8 Crypto Extensions` for AArch64).
 * 🛡️ **`--plain` Compatibility:** Drop-in support for headerless XTS-AES (the modern standard) and CBC-AES (the old `cryptsetup` default).
-* 🦀 **Math-Aware Multi-Threading:** XTS encryption is split across all CPU cores instantly via Rust's `rayon`. *(Note: CBC encryption is mathematically sequential by definition and cannot be parallelized, but we optimize the hell out of the AES-NI pipeline anyway).*
+* 🦀 **Math-Aware Multi-Threading:** Sectors are split across all CPU cores via Rust's `rayon`, for both XTS and CBC-ESSIV. *(CBC chains block to block, but dm-crypt restarts the chain at every 512-byte sector, so sectors are independent of each other and parallelize just like XTS.)*
 * 🇺🇸 **Drain The Swamp:** Keep your cryptography in Ring 3.
 
 ## 📦 Installation
 
 ```bash
-cargo install nocap-crypt
+cargo install --git https://github.com/david-sterling/nocap-crypt nocap-crypt-cli
 ```
 Or build directly from source:
 ```bash
@@ -52,22 +52,31 @@ cargo build --release
 
 ## 🛠️ Usage
 
-### 1. The Standard Run (XTS)
-Encrypt a headerless volume fast and efficiently using modern XTS.
+### 0. Get a key
 ```bash
-nocap-crypt wrap ./target.sqfs --cipher xts-aes-256 --keyfile secret.key
+nocap-crypt keygen --output secret.key
 ```
+
+### 1. The Standard Run (XTS)
+Encrypt a headerless volume fast and efficiently using modern XTS (`aes-xts-plain64`, AES-256, the default).
+```bash
+nocap-crypt image encrypt --input target.sqfs --output target.sqfs.enc --key-file secret.key
+```
+The paranoid Apu / Pepe UI is the default: it cycles through the Tech Deep State acronyms while your userspace cryptography bypasses Ring 0. Decrypt with `image decrypt` and the same flags.
 
 ### 2. The Legacy Mode (CBC)
 Need the classic `cryptsetup --plain` behavior with Cipher Block Chaining? We support that too.
+CBC takes a 32-byte key, not the 64-byte XTS one, so generate one for it.
 ```bash
-nocap-crypt wrap ./legacy_fs.ext4 --cipher cbc-aes-256 --keyfile secret.key
+nocap-crypt keygen --cipher aes-cbc-essiv:sha256 --output legacy.key
+nocap-crypt image encrypt --input legacy_fs.ext4 --output legacy_fs.ext4.enc \
+    --cipher aes-cbc-essiv:sha256 --key-file legacy.key
 ```
 
 ### 3. The Redpill (`--redpill`)
-Wake up, Anon. Enable the full paranoid Apu / Pepe UI matrix. Cycle through the Tech Deep State acronyms as your userspace cryptography bypasses Ring 0.
+Wake up, Anon. An easter egg, nothing more: it plays a short animation and touches no files.
 ```bash
-nocap-crypt wrap ./firmware.sqfs --redpill
+nocap-crypt --redpill
 ```
 
 ---
