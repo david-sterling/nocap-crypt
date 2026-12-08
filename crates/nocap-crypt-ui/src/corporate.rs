@@ -362,13 +362,8 @@ pub(crate) fn render_corporate(event: &Event, color: bool) -> Vec<String> {
                 ]
             }
         }
-        Event::Message { text } => {
-            if text.to_ascii_lowercase().starts_with("warning") {
-                vec![msg(51, 'W', &[(Tone::Warn, text)], color)]
-            } else {
-                vec![msg(50, 'I', &[(Tone::Text, text)], color)]
-            }
-        }
+        Event::Message { text } => vec![msg(50, 'I', &[(Tone::Text, text)], color)],
+        Event::Warning { text } => vec![msg(51, 'W', &[(Tone::Warn, text)], color)],
         Event::Error { text } => vec![msg(900, 'E', &[(Tone::Err, text)], color)],
         Event::Banner { text } => vec![text.clone()],
         Event::HardwareAccelPath { .. }
@@ -474,10 +469,10 @@ mod tests {
                 "NCC0050I wrote /tmp/Key.bin",
             ),
             (
-                Event::Message {
-                    text: "warning: short read".into(),
+                Event::Warning {
+                    text: "short read".into(),
                 },
-                "NCC0051W warning: short read",
+                "NCC0051W short read",
             ),
             (
                 Event::Error {

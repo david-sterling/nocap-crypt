@@ -8,8 +8,8 @@ loop device or `dm-crypt`.
 > **Status: not yet built in a real Yocto tree.** The recipe and class follow
 > the oe-core conventions for the release named below, the crate list is
 > generated from `Cargo.lock`, and the class's shell function was run by hand
-> against the 0.0.5 binary (success, missing key, unreadable key, missing
-> input). A full `bitbake` run has not been done. Treat the first build as the
+> against the built binary (success, missing key, unreadable key, missing
+> input, and a simulated warning line). A full `bitbake` run has not been done. Treat the first build as the
 > test, and please report what breaks.
 
 ## Layout
@@ -73,7 +73,8 @@ type: `ext4.nocap`, `squashfs-xz.nocap`, and so on. The output is
 |---|---|---|
 | `NOCAP_CRYPT_KEY_FILE` | empty (build fails) | Raw key file: 64 bytes for XTS, 32 for CBC |
 | `NOCAP_CRYPT_CIPHER` | `aes-xts-plain64` | Or `aes-cbc-essiv:sha256` |
-| `NOCAP_CRYPT_EXTRA_ARGS` | empty | Extra global options, e.g. `--log-format json` |
+| `NOCAP_CRYPT_EXTRA_ARGS` | empty | Extra global options, placed before the subcommand |
+| `NOCAP_CRYPT_ENCRYPT_ARGS` | empty | Extra `image encrypt` options, e.g. `--no-entropy-check` (0.0.6+) |
 
 Create a key once, outside the build tree:
 
@@ -96,20 +97,30 @@ redraws, so the task log (`log.do_image_<type>`) reads cleanly:
 2026-12-08T14:23:07.272Z [INFO ] entropy: 8.0000 bits/byte (chi-square uniform@95%: true)
 ```
 
-Errors are raised the BitBake way. A missing or unreadable key file, or any
-non-zero exit code from the tool, becomes a `bbfatal`, so the task fails and
-the message shows in the build summary:
+The last line is `[INFO ] outcome: success [NC-000] ...`, or the same with
+`[ERROR]` and the failure tag.
 
-```
-ERROR: ... nocap-crypt failed with exit code 7 while encrypting core-image-minimal-qemux86-64.squashfs
-       (the NC-0xx line in this log names the cause)
-```
+Problems are raised the BitBake way:
+
+* **`bbfatal`** for a missing or unreadable key file and for any non-zero exit
+  code from the tool. The task fails and the message, with the tool's last
+  error line, shows in the build summary:
+
+  ```
+  ERROR: ... nocap-crypt failed with exit code 7 while encrypting core-image-minimal-qemux86-64.squashfs:
+         outcome: failure [NC-007] I/O error (0.0s)
+  ```
+* **`bbwarn`** for every line the tool tags `[WARN ]` (0.0.6 and later), for
+  example ciphertext that does not look random. The build continues and the
+  warning is counted in the summary.
 
 The exit codes are stable and listed in the main README (`NC-003` key
 validation, `NC-004` entropy check, `NC-007` I/O, ...).
 
-The tool has no warning level yet, so the class never calls `bbwarn`: a run
-either succeeds or fails the task.
+From 0.0.6 the tool stages its output as `<image>.<type>.nocap.nocap-partial`
+and renames it on success, so a failed conversion never leaves a `.nocap`
+file in the deploy directory. With the 0.0.5 recipe in this layer, the class
+still works; it just has no warnings to relay and no staging.
 
 ## Use the image on the target
 

@@ -154,6 +154,13 @@ impl SectorFile {
         self.file.set_len(len)
     }
 
+    /// Flush data and metadata to the device. Called before a staged
+    /// output is renamed into place, so the final name never refers to
+    /// content that only exists in the page cache.
+    pub fn sync_all(&self) -> io::Result<()> {
+        self.file.sync_all()
+    }
+
     pub fn len(&self) -> io::Result<u64> {
         Ok(self.file.metadata()?.len())
     }
