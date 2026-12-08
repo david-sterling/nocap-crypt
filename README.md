@@ -117,7 +117,14 @@ The release binaries use `aws-lc` and, for the `-fips` assets, `aws-lc-fips` (AR
 That is evidence of *which module did the cryptography*. It is not a certificate for `nocap-crypt`:
 
 * A FIPS 140-3 validation covers a specific module version, built a specific way, on specific operating environments. Compare the version in that log line and your platform against the module's entry and security policy at [NIST CMVP](https://csrc.nist.gov/projects/cryptographic-module-validation-program) before making a compliance claim. We have not done that mapping for you.
-* Only AES-256-XTS goes through the module. Key generation uses the operating system's random generator, and the entropy check, AES-128/192 XTS and CBC-ESSIV (including its SHA-256) run in Rust code outside it.
+* Only AES-256-XTS goes through the module, so a FIPS build does not encrypt anything else. `image encrypt` with AES-128-XTS or CBC-ESSIV fails with exit code 8 (`NC-008`) before any output is written, and tells you to use AES-256-XTS (the default). `image decrypt` of those modes still works, so existing images stay readable, but it runs in Rust code outside the module and prints a warning saying so:
+
+  ```
+  [WARN ] decrypting outside the FIPS module: aes-xts-plain64 with a 128-bit AES key is not provided by the FIPS module. This run is not FIPS-approved processing. For new images use AES-256-XTS: ...
+  ```
+
+  The `FIPS mode: on` line is printed only for a run the module actually performed.
+* Key generation uses the operating system's random generator, and the entropy check runs in Rust code; neither is inside the module.
 * The governance banner still says "self-assessed, not lab validated", because that remains true of the tool as a whole.
 
 ## 🛠️ Usage

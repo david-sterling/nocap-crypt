@@ -184,6 +184,13 @@ jobs:
           cmp "$work/in" "$work/out"
           if [ "$BACKEND" = "aws-lc-fips" ]; then
             grep -F 'FIPS mode: on' "$work/log"
+            # A FIPS build must refuse to encrypt what the module does
+            # not provide (exit 8, no output file) ...
+            "$bin" -q keygen --key-size 128 --output "$work/key128"
+            rc=0
+            "$bin" --ci --no-color image encrypt --input "$work/in" --output "$work/enc128" --key-file "$work/key128" --key-size 128 || rc=$?
+            [ "$rc" -eq 8 ] || { echo "::error::FIPS build encrypted AES-128-XTS (exit $rc)"; exit 1; }
+            [ ! -e "$work/enc128" ]
           fi
           case "$TARGET" in
             *musl) file "$bin" | grep -E "static(ally|-pie) linked" ;;

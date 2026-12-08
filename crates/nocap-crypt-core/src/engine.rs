@@ -99,6 +99,19 @@ fn tweak_fn(sector_index: u128) -> cipher::Array<u8, cipher::consts::U16> {
 }
 
 impl SectorEngine {
+    /// Whether the cipher work of this engine is done by AWS-LC (in the
+    /// `aws-lc-fips` build: inside the FIPS module). False for every
+    /// mode AWS-LC does not provide — AES-128/192 XTS, CBC-ESSIV, and an
+    /// XTS key whose halves are equal — which the Rust code handles in
+    /// every build.
+    pub fn uses_aws_lc(&self) -> bool {
+        #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
+        if matches!(self, SectorEngine::Xts(XtsVariant::Aes256AwsLc(_))) {
+            return true;
+        }
+        false
+    }
+
     pub fn new(spec: CipherSpec, key: &[u8]) -> Result<Self, KeyError> {
         let expected = spec.required_key_bytes();
         if key.len() != expected {
