@@ -5,12 +5,11 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
 use nocap_crypt_blockio::{create_sparse_output, SectorFile};
 use nocap_crypt_core::{CipherSpec, SectorEngine, SECTOR_SIZE};
-use nocap_crypt_worker::{chunk_ranges, process_ranges, Concurrency};
+use nocap_crypt_worker::{chunk_ranges, process_ranges, Concurrency, RangeObserver};
 use serde::Serialize;
 
 use crate::datagen::BenchDataGenerator;
@@ -42,7 +41,7 @@ pub struct BenchParams {
 /// `progress`, if given, is updated with real bytes-processed as the
 /// run proceeds (see `nocap_crypt_worker::process_ranges`) — a caller
 /// can poll it from another thread for a live display.
-pub fn run(params: &BenchParams, progress: Option<&AtomicU64>) -> io::Result<BenchResult> {
+pub fn run(params: &BenchParams, progress: Option<&dyn RangeObserver>) -> io::Result<BenchResult> {
     let engine = SectorEngine::new(params.cipher, &params.key)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
 
@@ -98,6 +97,7 @@ pub fn run(params: &BenchParams, progress: Option<&AtomicU64>) -> io::Result<Ben
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
 
     #[test]
     fn runs_and_reports_positive_throughput() {
