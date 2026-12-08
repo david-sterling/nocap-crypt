@@ -62,7 +62,10 @@ Encrypt a headerless volume fast and efficiently using modern XTS (`aes-xts-plai
 ```bash
 nocap-crypt image encrypt --input target.sqfs --output target.sqfs.enc --key-file secret.key
 ```
-The paranoid Apu / Pepe UI is the default: it cycles through the Tech Deep State acronyms while your userspace cryptography bypasses Ring 0. Decrypt with `image decrypt` and the same flags.
+The paranoid Apu / Pepe UI is the default: it cycles through the Tech Deep State acronyms while your userspace cryptography bypasses Ring 0. Decrypt with `image decrypt` and the same flags. The ciphertext is padded to the alignment block and a headerless volume doesn't record its content length, so pass the length `image encrypt` printed to get the exact file back:
+```bash
+nocap-crypt image decrypt --input target.sqfs.enc --output target.sqfs --key-file secret.key --plaintext-len 157286400
+```
 
 ### 2. The Legacy Mode (CBC)
 Need the classic `cryptsetup --plain` behavior with Cipher Block Chaining? We support that too.
