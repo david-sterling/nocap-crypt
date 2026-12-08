@@ -76,6 +76,8 @@ pub struct Cli {
     ci: bool,
     #[arg(long, value_enum, default_value = "text", global = true)]
     log_format: LogFormatArg,
+    /// Black and white output in every mode. Setting the NO_COLOR
+    /// environment variable to any non-empty value does the same.
     #[arg(long, global = true)]
     no_color: bool,
 
@@ -171,6 +173,12 @@ pub fn run() {
     if redpill_replaces_run(&cli) {
         std::process::exit(redpill::run(cli.quiet).code());
     }
+
+    // https://no-color.org: any non-empty NO_COLOR means the same as
+    // --no-color. A CI system or a user who set it once should not
+    // have to repeat it as a flag on every invocation.
+    let mut cli = cli;
+    cli.no_color |= std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
 
     let json = matches!(cli.log_format, LogFormatArg::Json);
     let reporter = reporter_setup::build_reporter(

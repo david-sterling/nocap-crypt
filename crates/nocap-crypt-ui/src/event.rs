@@ -50,6 +50,8 @@ pub enum Event {
     /// shows as spam rather than a moving bar).
     Progress {
         percent: f64,
+        /// Bytes per second, as the name says. Human output shows it
+        /// as MB/s, on the same 1024*1024 basis as `throughput_mb_s`.
         bytes_per_sec: Option<f64>,
         elapsed_secs: f64,
     },
@@ -244,7 +246,10 @@ pub(crate) fn format_human(event: &Event) -> String {
             bytes_per_sec,
             elapsed_secs,
         } => match bytes_per_sec {
-            Some(mb_s) => format!("progress: {percent:.0}% ({mb_s:.1} MB/s, {elapsed_secs:.1}s elapsed)"),
+            Some(rate) => format!(
+                "progress: {percent:.0}% ({:.1} MB/s, {elapsed_secs:.1}s elapsed)",
+                rate / (1024.0 * 1024.0)
+            ),
             None => format!("progress: {percent:.0}% ({elapsed_secs:.1}s elapsed)"),
         },
         Event::Outcome {
@@ -406,7 +411,7 @@ mod tests {
             },
             Event::Progress {
                 percent: 50.0,
-                bytes_per_sec: Some(120.0),
+                bytes_per_sec: Some(120.0 * 1024.0 * 1024.0),
                 elapsed_secs: 6.2,
             },
             Event::Outcome {

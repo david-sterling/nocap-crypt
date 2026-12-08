@@ -9,7 +9,12 @@ use std::time::{Duration, Instant};
 
 use nocap_crypt_ui::{Event, Reporter};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// How often the worker's completion is checked. Lines are only
+/// *emitted* at 25% steps (or after [`IDLE_FALLBACK`]), so a short
+/// interval adds no log noise; a long one makes every `--ci` run wait
+/// for the next poll after the work is already done — at 500 ms a
+/// 50 ms encrypt took, and reported, half a second.
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const IDLE_FALLBACK: Duration = Duration::from_secs(30);
 
 /// Poll `counter` and emit an `Event::Progress` line via `reporter`
@@ -52,7 +57,7 @@ pub fn run(
         if finished || threshold > last_threshold || (idle_too_long && done > 0) {
             let elapsed = start.elapsed().as_secs_f64();
             let bytes_per_sec = if elapsed > 0.0 {
-                Some(done as f64 / elapsed / (1024.0 * 1024.0))
+                Some(done as f64 / elapsed)
             } else {
                 None
             };

@@ -98,6 +98,32 @@ nocap-crypt --ci image encrypt --input target.sqfs --output target.sqfs.enc --ke
 
 `--ci` also drives a fully standalone, environment-variable-configured invocation (no subcommand needed) — see `NOCAP_CRYPT_*` in the CLI's own `--help` output.
 
+What a pipeline can rely on:
+
+* **Exit codes are stable**, and the last line repeats them as a grep-able tag:
+
+  | Exit | Tag | Meaning |
+  |---|---|---|
+  | 0 | `NC-000` | completed successfully |
+  | 2 | `NC-002` | invalid arguments |
+  | 3 | `NC-003` | key validation failed |
+  | 4 | `NC-004` | entropy check failed |
+  | 5 | `NC-005` | alignment check failed |
+  | 6 | `NC-006` | LUKS/dm-crypt compatibility check failed |
+  | 7 | `NC-007` | I/O error |
+  | 8 | `NC-008` | unsupported cipher or key length mismatch |
+
+* **One ordered stream.** Everything, errors included, goes to stdout with a UTC millisecond timestamp and a level (`INFO`, `PROG`, `ERROR`).
+* **Machine-readable on request.** `--log-format json` prints one JSON object per line and ends with an `outcome` event carrying the same tag.
+* **GitHub Actions.** A failed run also emits an `::error::` annotation, so the failure shows on the job summary without opening the log.
+* **No color when asked.** `--no-color`, or the standard `NO_COLOR` environment variable, in every mode.
+* **No key on disk needed.** The key can come from a pipe, which keeps a CI secret out of the workspace:
+
+  ```bash
+  printf '%s' "$VOLUME_KEY_HEX" | xxd -r -p | nocap-crypt --ci image encrypt --input target.sqfs --output target.sqfs.enc --key-file /dev/stdin
+  ```
+* **`-q` for scripts.** Silent mode writes nothing at all and reports through the exit code alone.
+
 ---
 
 ## 👔 For Managers, CTOs, and "Governance" Experts

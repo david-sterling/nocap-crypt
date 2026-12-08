@@ -31,6 +31,11 @@ impl Reporter for Ci {
             ref label,
         } = event
         {
+            if on_github_actions() {
+                if let Some(annotation) = github_annotation(success, error_code, label) {
+                    write_line(Stream::Stdout, &annotation);
+                }
+            }
             write_line(
                 Stream::Stdout,
                 &render_outcome_banner(success, error_code, elapsed_ms, label, self.no_color),
@@ -64,12 +69,37 @@ fn level_for(event: &Event) -> &'static str {
     }
 }
 
+/// UTC, millisecond precision, fixed width. The full-precision form
+/// drops trailing zeros, so its width changed from line to line and
+/// the level column wandered; nothing in a pipeline log needs
+/// nanoseconds.
 fn timestamp_now() -> String {
-    use time::format_description::well_known::Rfc3339;
-    use time::OffsetDateTime;
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .unwrap_or_default()
+    format_timestamp(time::OffsetDateTime::now_utc())
+}
+
+fn format_timestamp(at: time::OffsetDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second(),
+        at.millisecond()
+    )
+}
+
+/// On GitHub Actions a failed run also emits an `::error::` workflow
+/// command, which the runner turns into a red annotation on the job
+/// summary — the failure is visible without opening the log. `None`
+/// on success: a pass needs no annotation.
+fn github_annotation(success: bool, error_code: &str, label: &str) -> Option<String> {
+    (!success).then(|| format!("::error title=nocap-crypt {error_code}::{label}"))
+}
+
+fn on_github_actions() -> bool {
+    std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true")
 }
 
 /// Programmatically-sized colored block — every line's width is
@@ -116,6 +146,26 @@ mod tests {
             no_color: false,
         };
         assert_eq!(ci.boot_banner(), None);
+    }
+
+    #[test]
+    fn timestamps_are_fixed_width_with_millisecond_precision() {
+        let at =
+            time::OffsetDateTime::from_unix_timestamp_nanos(1_700_000_000_050_000_000).unwrap();
+        assert_eq!(format_timestamp(at), "2023-11-14T22:13:20.050Z");
+        assert_eq!(timestamp_now().len(), "2023-11-14T22:13:20.050Z".len());
+    }
+
+    #[test]
+    fn only_a_failure_gets_a_github_annotation() {
+        assert_eq!(
+            github_annotation(true, "NC-000", "completed successfully"),
+            None
+        );
+        assert_eq!(
+            github_annotation(false, "NC-007", "I/O error").as_deref(),
+            Some("::error title=nocap-crypt NC-007::I/O error")
+        );
     }
 
     #[test]
