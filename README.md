@@ -203,6 +203,12 @@ Recommendations and alternatives:
 
 ---
 
+## 🏗️ Yocto / OpenEmbedded
+
+[`yocto/`](yocto/README.md) holds `meta-nocap-crypt`: a recipe for the tool (target, native and SDK) and an image conversion type, so `IMAGE_FSTYPES += "squashfs.nocap"` encrypts an image during the build. It has not been through a full `bitbake` run yet; see the README there.
+
+---
+
 ## 🤝 Contributing
 Want to add a new block cipher? Want to add a new Pepe frame? 
 Pull Requests are welcome. 
