@@ -27,3 +27,6 @@ jobs:
       # Fails the job on any vulnerability advisory; unsound/unmaintained/
       # yanked advisories are printed as warnings.
       - run: cargo audit
+      # The fuzz crate is its own workspace with its own lock file, and
+      # resolves some dependencies to different versions.
+      - run: cargo audit --file fuzz/Cargo.lock
