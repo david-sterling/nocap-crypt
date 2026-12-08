@@ -5,7 +5,8 @@
 //! on error") an audit-once guarantee rather than a "mostly quiet"
 //! hope — arguably more important in Rust than the equivalent Go
 //! logger-wrapper note, since `println!`/`eprintln!` are so
-//! frictionless to type without thinking.
+//! frictionless to type without thinking. Every reporter writes through
+//! [`write_line`], never `println!` directly.
 
 use serde::Serialize;
 
@@ -160,13 +161,46 @@ pub trait Reporter: Send + Sync {
     }
 }
 
+/// Where a rendered line goes. Machine-readable output (`--log-format
+/// json`) and `--ci` logs are one ordered stream and stay entirely on
+/// stdout; human text sends [`Event::Error`] to stderr, so `nocap-crypt
+/// ... > out.txt` still shows what went wrong and a pipeline reading
+/// stdout doesn't have to filter failures out of the results.
+pub(crate) fn stream_for(event: &Event, json: bool) -> Stream {
+    if !json && matches!(event, Event::Error { .. }) {
+        Stream::Stderr
+    } else {
+        Stream::Stdout
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Write one line, ignoring a failed write. `println!` panics when the
+/// reader has gone away (`nocap-crypt ... | head -1`), which aborted
+/// the run mid-encrypt with a backtrace; a closed log pipe is not a
+/// reason to stop ciphering, and the exit code still reports the
+/// operation's real outcome.
+pub(crate) fn write_line(stream: Stream, line: &str) {
+    use std::io::Write;
+    let _ = match stream {
+        Stream::Stdout => writeln!(std::io::stdout().lock(), "{line}"),
+        Stream::Stderr => writeln!(std::io::stderr().lock(), "{line}"),
+    };
+}
+
 pub(crate) fn emit(event: &Event, json: bool) {
+    let stream = stream_for(event, json);
     if json {
         if let Ok(line) = serde_json::to_string(event) {
-            println!("{line}");
+            write_line(stream, &line);
         }
     } else {
-        println!("{}", format_human(event));
+        write_line(stream, &format_human(event));
     }
 }
 
@@ -238,6 +272,18 @@ mod tests {
     // Cross-cutting properties that compare more than one reporter
     // mode (or format_human together with format_corporate) live here
     // rather than in any single mode's own file.
+
+    #[test]
+    fn text_errors_go_to_stderr_and_everything_else_to_stdout() {
+        let error = Event::Error {
+            text: "boom".into(),
+        };
+        let message = Event::Message { text: "ok".into() };
+        assert_eq!(stream_for(&error, false), Stream::Stderr);
+        assert_eq!(stream_for(&message, false), Stream::Stdout);
+        // JSON is one parseable stream: errors stay in it.
+        assert_eq!(stream_for(&error, true), Stream::Stdout);
+    }
 
     #[test]
     fn only_didactic_has_a_primer() {

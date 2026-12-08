@@ -1,11 +1,13 @@
-use crate::event::{format_human, Event, Reporter};
+use crate::event::{format_human, write_line, Event, Reporter, Stream};
 
 /// The `--ci` reporter: line-by-line, timestamped, no interactive
 /// redraw, no ASCII/color noise during the run — one unmissable
 /// colored pass/fail banner at the very end (text mode) or a
 /// structured `Event::Outcome` line (json mode). No boot banner (CI
 /// logs stay lean), no jokes, no narration — same suppression list as
-/// [`crate::Corporate`] plus [`Event::Banner`] itself.
+/// [`crate::Corporate`] plus [`Event::Banner`] itself. Everything,
+/// errors included, goes to stdout: a CI log is one ordered stream, and
+/// splitting it across two pipes lets the viewer reorder the lines.
 pub struct Ci {
     pub json: bool,
     pub no_color: bool,
@@ -18,7 +20,7 @@ impl Reporter for Ci {
         }
         if self.json {
             if let Ok(line) = serde_json::to_string(&event) {
-                println!("{line}");
+                write_line(Stream::Stdout, &line);
             }
             return;
         }
@@ -29,9 +31,9 @@ impl Reporter for Ci {
             ref label,
         } = event
         {
-            println!(
-                "{}",
-                render_outcome_banner(success, error_code, elapsed_ms, label, self.no_color)
+            write_line(
+                Stream::Stdout,
+                &render_outcome_banner(success, error_code, elapsed_ms, label, self.no_color),
             );
             return;
         }
@@ -43,7 +45,10 @@ impl Reporter for Ci {
             Event::Error { text } => text.clone(),
             other => format_human(other),
         };
-        println!("{} [{}] {}", timestamp_now(), level_for(&event), body);
+        write_line(
+            Stream::Stdout,
+            &format!("{} [{}] {}", timestamp_now(), level_for(&event), body),
+        );
     }
 
     fn ci_mode(&self) -> bool {
