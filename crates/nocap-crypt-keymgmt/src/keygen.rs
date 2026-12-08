@@ -12,23 +12,51 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 use nocap_crypt_core::CipherSpec;
-use rand::rngs::SysRng;
-use rand::TryRng;
 use thiserror::Error;
 
+/// Where [`generate_key`] takes its random bytes from in this build.
+#[cfg(not(feature = "aws-lc-fips"))]
+pub const KEY_SOURCE: &str = "operating system CSPRNG";
+#[cfg(feature = "aws-lc-fips")]
+pub const KEY_SOURCE: &str = "AWS-LC FIPS module DRBG";
+
 /// Generate a cryptographically random key of the length `spec`
-/// requires, sourced from the OS CSPRNG (`getrandom`/`CryptGenRandom`
-/// via `rand::rngs::SysRng`) — never a seedable PRNG. `SysRng` is
-/// fallible (OS entropy sourcing can in principle fail), so a failure
-/// here panics rather than silently handing back a zeroed/weak key.
-/// The key is returned in [`Zeroizing`], so it is overwritten in memory
-/// as soon as the caller drops it.
+/// requires — never from a seedable PRNG.
+///
+/// The source is the OS CSPRNG (`getrandom`/`CryptGenRandom` via
+/// `rand::rngs::SysRng`), except in an `aws-lc-fips` build, where it is
+/// the FIPS module's approved DRBG so that key generation happens
+/// inside the module like the encryption does.
+///
+/// Either source can in principle fail, and a failure here panics
+/// rather than silently handing back a zeroed/weak key. The key is
+/// returned in [`Zeroizing`], so it is overwritten in memory as soon as
+/// the caller drops it.
 pub fn generate_key(spec: &CipherSpec) -> Zeroizing<Vec<u8>> {
     let mut key = Zeroizing::new(vec![0u8; spec.required_key_bytes()]);
-    SysRng
-        .try_fill_bytes(&mut key)
-        .expect("OS CSPRNG failed to fill key material");
+    fill_random(&mut key);
     key
+}
+
+#[cfg(not(feature = "aws-lc-fips"))]
+fn fill_random(buf: &mut [u8]) {
+    use rand::rngs::SysRng;
+    use rand::TryRng;
+    SysRng
+        .try_fill_bytes(buf)
+        .expect("OS CSPRNG failed to fill key material");
+}
+
+#[cfg(feature = "aws-lc-fips")]
+fn fill_random(buf: &mut [u8]) {
+    assert!(
+        nocap_crypt_core::xts_awslc::fips_mode(),
+        "AWS-LC is not in FIPS mode; refusing to generate key material"
+    );
+    assert!(
+        nocap_crypt_core::xts_awslc::random_bytes(buf),
+        "the FIPS module's DRBG failed to fill key material"
+    );
 }
 
 #[derive(Debug, Error)]

@@ -31,7 +31,7 @@ pub struct CryptoBackendInfo {
 
 pub fn crypto_backend_info() -> CryptoBackendInfo {
     CryptoBackendInfo {
-        backend: "RustCrypto aes/xts-mode/cbc/sha2 (pure Rust, no OpenSSL/libcrypto/ring linkage)"
+        backend: "RustCrypto aes/cbc/sha2 with this project's batched AES-XTS (pure Rust, no OpenSSL/libcrypto/ring linkage)"
             .to_string(),
         cipher_specs_compiled_in: vec![
             "aes-xts-plain64".to_string(),

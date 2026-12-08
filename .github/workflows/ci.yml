@@ -22,13 +22,12 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Hosted macOS arm64 runners are often unavailable ("job was not acquired
-    # by Runner"), so macOS runs only on main and never fails the run there.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    # macOS gates like the others. Hosted macOS arm64 runners can take
+    # long to pick a job up; the run waits for them.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -51,16 +50,10 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
-      # AES-XTS has four build-time implementations: this repository's
-      # batched Rust (default), the `xts-mode` crate (`legacy-xts-mode`),
-      # AWS-LC (`aws-lc`) and the AWS-LC FIPS module (`aws-lc-fips`, in
-      # its own job below). All must keep compiling and passing the same
-      # known-answer tests.
-      - name: Test with the legacy XTS backend
-        run: |
-          cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/legacy-xts-mode --all-targets -- -D warnings
-          cargo test --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/legacy-xts-mode
-
+      # AES-XTS has three build-time implementations: this repository's
+      # batched Rust (default), AWS-LC (`aws-lc`) and the AWS-LC FIPS
+      # module (`aws-lc-fips`, in its own job below). All must keep
+      # compiling and passing the same known-answer tests.
       # Builds AWS-LC from source with the runner's C compiler.
       - name: Test with the AWS-LC XTS backend
         run: |
@@ -100,10 +93,10 @@ jobs:
           perl -v | sed -n 2p
 
       - name: Clippy
-        run: cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc-fips --all-targets -- -D warnings
+        run: cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-keymgmt -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc-fips --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc-fips
+        run: cargo test --locked -p nocap-crypt-core -p nocap-crypt-keymgmt -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc-fips
 
       - name: The binary reports the FIPS module
         run: |

@@ -6,7 +6,6 @@ license-file.workspace = true
 
 [dependencies]
 aes = { workspace = true }
-xts-mode = { workspace = true, optional = true }
 aws-lc-sys = { workspace = true, optional = true }
 aws-lc-fips-sys = { workspace = true, optional = true }
 sha2 = { workspace = true }
@@ -15,10 +14,6 @@ zeroize = { workspace = true }
 thiserror = { workspace = true }
 
 [features]
-# Use the `xts-mode` crate for AES-XTS, as releases up to 0.0.5 did, in
-# place of this crate's batched implementation. Same output, several
-# times slower; kept as a fallback and as an independent reference.
-legacy-xts-mode = ["dep:xts-mode"]
 # Use AWS-LC's assembly AES-XTS for AES-256 keys: about 2.5x the
 # single-core speed of the batched Rust code. Brings in a C library
 # (built from source by `aws-lc-sys`, needs a C compiler) and this
@@ -32,7 +27,7 @@ aws-lc = ["dep:aws-lc-sys"]
 aws-lc-fips = ["dep:aws-lc-fips-sys"]
 
 [dev-dependencies]
-# Always available to tests: the batched XTS is checked against it.
+# Test-only reference: the batched XTS is checked against it.
 xts-mode = { workspace = true }
 hex = "0.4"
 serde = { workspace = true }
