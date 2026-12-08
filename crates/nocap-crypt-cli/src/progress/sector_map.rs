@@ -107,6 +107,16 @@ impl Tracker {
         }
     }
 
+    /// A tracker that already knows the map's current counts, so its
+    /// first sample has no afterglow: finished cells read as sealed.
+    /// `new` would see every finished cell as "just changed".
+    pub fn settled(map: &BlockMap) -> Self {
+        Self {
+            prev_finished: (0..map.cells()).map(|i| map.sample(i).finished).collect(),
+            heat: vec![0; map.cells()],
+        }
+    }
+
     pub fn sample(&mut self, map: &BlockMap) -> Frame {
         let mut live_blocks = 0;
         let cells = (0..map.cells())
@@ -351,5 +361,25 @@ mod tests {
             tracker.sample(&map);
         }
         assert_eq!(tracker.sample(&map).cells[0], Cell::Partial);
+    }
+
+    #[test]
+    fn a_settled_tracker_shows_a_finished_map_as_sealed() {
+        let map = BlockMap::new(4, 4);
+        for index in 0..4 {
+            map.range_started(index);
+            map.range_finished(index, 4096);
+        }
+        // What the ending frame used to do: every cell still glowing.
+        assert!(Tracker::new(map.cells())
+            .sample(&map)
+            .cells
+            .iter()
+            .all(|c| *c == Cell::Fresh));
+        assert!(Tracker::settled(&map)
+            .sample(&map)
+            .cells
+            .iter()
+            .all(|c| *c == Cell::Sealed));
     }
 }
