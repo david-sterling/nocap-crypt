@@ -14,7 +14,16 @@ use crate::alignment::AlignedBuffer;
 
 /// Safe for every real device's O_DIRECT logical-block-size minimum
 /// (512 or 4096 bytes) — a page is always a multiple of either.
-const DIRECT_IO_ALIGNMENT: usize = 4096;
+/// What `O_DIRECT` needs of a buffer's address and length (and of the
+/// file offset). A caller whose buffer already satisfies it, such as
+/// one backed by [`AlignedBuffer`], is read into and written from
+/// directly, with no bounce copy.
+pub const DIRECT_IO_ALIGNMENT: usize = 4096;
+
+fn usable_for_direct_io(buf: &[u8]) -> bool {
+    (buf.as_ptr() as usize).is_multiple_of(DIRECT_IO_ALIGNMENT)
+        && buf.len().is_multiple_of(DIRECT_IO_ALIGNMENT)
+}
 
 /// True if the file was opened with O_DIRECT successfully active;
 /// false if it fell back to ordinary buffered I/O. Reported in
@@ -76,6 +85,9 @@ impl SectorFile {
     /// untested on a Windows dev machine.
     pub fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         if self.direct_io_active && !buf.is_empty() {
+            if usable_for_direct_io(buf) {
+                return platform::read_at(&self.file, offset, buf);
+            }
             let aligned_len = buf.len().next_multiple_of(DIRECT_IO_ALIGNMENT);
             let mut scratch = AlignedBuffer::new(aligned_len, DIRECT_IO_ALIGNMENT);
             let n = platform::read_at(&self.file, offset, scratch.as_mut_slice())?;
@@ -103,7 +115,9 @@ impl SectorFile {
     /// per file (the tail).
     pub fn write_at(&self, offset: u64, buf: &[u8]) -> io::Result<usize> {
         if self.direct_io_active && !buf.is_empty() {
-            if buf.len().is_multiple_of(DIRECT_IO_ALIGNMENT) {
+            if usable_for_direct_io(buf) {
+                platform::write_at(&self.file, offset, buf)
+            } else if buf.len().is_multiple_of(DIRECT_IO_ALIGNMENT) {
                 let mut scratch = AlignedBuffer::new(buf.len(), DIRECT_IO_ALIGNMENT);
                 scratch.as_mut_slice().copy_from_slice(buf);
                 platform::write_at(&self.file, offset, scratch.as_slice())

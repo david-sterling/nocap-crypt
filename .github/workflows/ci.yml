@@ -59,7 +59,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf]
+        target:
+          - aarch64-unknown-linux-gnu
+          - armv7-unknown-linux-gnueabihf
+          - aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -78,6 +81,49 @@ jobs:
 
       - name: Build
         run: cross build --release --locked -p nocap-crypt-cli --target ${{ matrix.target }}
+
+  # The static release binary. Built natively (the crates are pure Rust, so
+  # no musl C toolchain is needed), checked to really be static, and run:
+  # a static build that silently picked up a dynamic dependency, or that
+  # misbehaves under musl, should fail here and not on a release tag.
+  static:
+    name: static (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-latest
+    env:
+      BIN: target/x86_64-unknown-linux-musl/release/nocap-crypt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: x86_64-unknown-linux-musl
+
+      - name: Build
+        run: cargo build --release --locked -p nocap-crypt-cli --target x86_64-unknown-linux-musl
+
+      - name: Is statically linked
+        run: |
+          file "$BIN"
+          file "$BIN" | grep -Eq 'statically linked|static-pie linked'
+          if readelf -d "$BIN" | grep -q 'NEEDED'; then
+            echo "::error::static binary has dynamic dependencies"
+            readelf -d "$BIN" | grep NEEDED
+            exit 1
+          fi
+
+      - name: Round trip
+        run: |
+          work=$(mktemp -d -p "$PWD/target")
+          head -c 50000001 /dev/urandom > "$work/in"
+          "$BIN" -q keygen --output "$work/key"
+          "$BIN" --ci --no-color image encrypt --input "$work/in" --output "$work/enc" --key-file "$work/key"
+          "$BIN" --ci --no-color image decrypt --input "$work/enc" --output "$work/out" --key-file "$work/key" --plaintext-len 50000001
+          cmp "$work/in" "$work/out"
 
   # The crates have no `unsafe`, but rayon, std::thread::scope and the
   # dependencies' SIMD/FFI code do. Run the whole suite under ASan (+LSan) and

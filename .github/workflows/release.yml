@@ -81,6 +81,22 @@ jobs:
             asset_name: nocap-crypt-linux-armv7
             ext: tar.gz
 
+          # Statically linked against musl: no dependency on the host's
+          # C library, so one binary runs on any x86_64 / arm64 Linux
+          # (Alpine, old enterprise distros, minimal containers, build
+          # hosts whose glibc is older than the runner's).
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            use_cross: false
+            asset_name: nocap-crypt-linux-x86_64-static
+            ext: tar.gz
+
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            use_cross: true
+            asset_name: nocap-crypt-linux-arm64-static
+            ext: tar.gz
+
           - target: aarch64-apple-darwin
             os: macos-latest
             use_cross: false
