@@ -23,6 +23,7 @@ clap_complete = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+zeroize = { workspace = true }
 indicatif = { workspace = true }
 rand = { workspace = true }
 console = { workspace = true }

@@ -83,7 +83,8 @@ pub fn run_bench(
     for &worker_count in &worker_counts {
         let params = BenchParams {
             cipher: spec,
-            key: key.clone(),
+            // A throwaway key for synthetic data: no need to keep it wrapped.
+            key: key.to_vec(),
             data_len_bytes,
             worker_count,
             chunk_sectors: args.chunk_sectors,

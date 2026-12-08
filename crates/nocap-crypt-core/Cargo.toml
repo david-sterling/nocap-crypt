@@ -9,6 +9,7 @@ aes = { workspace = true }
 xts-mode = { workspace = true }
 sha2 = { workspace = true }
 cipher = { workspace = true }
+zeroize = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

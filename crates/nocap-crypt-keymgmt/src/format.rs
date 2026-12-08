@@ -2,6 +2,7 @@
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyFormat {
@@ -23,16 +24,20 @@ pub enum KeyParseError {
 /// Decode `data` according to `format`. For `Hex`/`Base64`, `data` is
 /// expected to be the ASCII/UTF-8 text encoding (leading/trailing
 /// whitespace is trimmed); for `Raw` it is used verbatim.
-pub fn parse_key(data: &[u8], format: KeyFormat) -> Result<Vec<u8>, KeyParseError> {
+///
+/// The decoded key comes back in [`Zeroizing`], which overwrites the
+/// bytes when it is dropped; callers should keep it in that wrapper
+/// rather than copying it out.
+pub fn parse_key(data: &[u8], format: KeyFormat) -> Result<Zeroizing<Vec<u8>>, KeyParseError> {
     match format {
-        KeyFormat::Raw => Ok(data.to_vec()),
+        KeyFormat::Raw => Ok(Zeroizing::new(data.to_vec())),
         KeyFormat::Hex => {
             let text = std::str::from_utf8(data).map_err(|_| KeyParseError::NotUtf8(format))?;
-            Ok(hex::decode(text.trim())?)
+            Ok(Zeroizing::new(hex::decode(text.trim())?))
         }
         KeyFormat::Base64 => {
             let text = std::str::from_utf8(data).map_err(|_| KeyParseError::NotUtf8(format))?;
-            Ok(BASE64.decode(text.trim())?)
+            Ok(Zeroizing::new(BASE64.decode(text.trim())?))
         }
     }
 }
@@ -64,26 +69,26 @@ mod tests {
     #[test]
     fn parses_hex() {
         let key = parse_key(b"00ff10aa", KeyFormat::Hex).unwrap();
-        assert_eq!(key, vec![0x00, 0xff, 0x10, 0xaa]);
+        assert_eq!(*key, vec![0x00, 0xff, 0x10, 0xaa]);
     }
 
     #[test]
     fn parses_hex_with_whitespace() {
         let key = parse_key(b"  00ff10aa\n", KeyFormat::Hex).unwrap();
-        assert_eq!(key, vec![0x00, 0xff, 0x10, 0xaa]);
+        assert_eq!(*key, vec![0x00, 0xff, 0x10, 0xaa]);
     }
 
     #[test]
     fn parses_base64() {
         let key = parse_key(b"AP8Qqg==", KeyFormat::Base64).unwrap();
-        assert_eq!(key, vec![0x00, 0xff, 0x10, 0xaa]);
+        assert_eq!(*key, vec![0x00, 0xff, 0x10, 0xaa]);
     }
 
     #[test]
     fn parses_raw_verbatim() {
         let bytes = vec![0x00, 0x01, 0xfe, 0xff];
         let key = parse_key(&bytes, KeyFormat::Raw).unwrap();
-        assert_eq!(key, bytes);
+        assert_eq!(*key, bytes);
     }
 
     #[test]

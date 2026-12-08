@@ -93,7 +93,9 @@ impl SectorEngine {
                 // CipherSpecError::UnsupportedEssivKeySize) precisely
                 // because the 32-byte digest must equal the salt
                 // cipher's key length.
-                let digest = Sha256::digest(key);
+                // The digest *is* the ESSIV cipher's key, so it gets the
+                // same treatment as the main key: wiped on drop.
+                let digest = zeroize::Zeroizing::new(<[u8; 32]>::from(Sha256::digest(key)));
                 let variant = match spec.aes_bits {
                     AesKeyBits::Bits256 => CbcEssivVariant::Aes256 {
                         main: Aes256::new(key.try_into().expect("key length validated above")),
