@@ -130,14 +130,6 @@ pub trait Reporter: Send + Sync {
         None
     }
 
-    /// A one-off satirical compliance-theater line, picked randomly by
-    /// the reporter itself so callers don't need their own RNG
-    /// plumbing for pure flavor text. `None` outside [`crate::Corporate`]
-    /// mode.
-    fn corporate_joke(&self) -> Option<String> {
-        None
-    }
-
     /// Which [`ProgressFlavor`] this mode wants during the
     /// encrypt/decrypt phase. Defaults to [`ProgressFlavor::Meme`].
     fn progress_flavor(&self) -> ProgressFlavor {
@@ -150,6 +142,14 @@ pub trait Reporter: Send + Sync {
     /// [`Event::Outcome`] once the operation completes.
     fn ci_mode(&self) -> bool {
         false
+    }
+
+    /// Whether the caller should emit the closing [`Event::Outcome`]
+    /// once the command finishes. [`crate::Ci`] renders it as its
+    /// pass/fail banner, [`crate::Corporate`] as the job log's
+    /// return-code line.
+    fn reports_outcome(&self) -> bool {
+        self.ci_mode()
     }
 
     /// A short orientation primer, printed once before any technical
@@ -289,7 +289,7 @@ mod tests {
     fn only_didactic_has_a_primer() {
         assert_eq!(Silent.didactic_primer(), None);
         assert_eq!(Verbose { json: false }.didactic_primer(), None);
-        assert_eq!(Corporate { json: false }.didactic_primer(), None);
+        assert_eq!(Corporate::new(false, false).didactic_primer(), None);
         assert_eq!(
             Ci {
                 json: false,
@@ -323,7 +323,7 @@ mod tests {
             ProgressFlavor::Meme
         );
         assert_eq!(
-            Corporate { json: false }.progress_flavor(),
+            Corporate::new(false, false).progress_flavor(),
             ProgressFlavor::Sterile
         );
         assert_eq!(
@@ -333,11 +333,16 @@ mod tests {
     }
 
     #[test]
-    fn only_corporate_tells_jokes() {
-        assert_eq!(Silent.corporate_joke(), None);
-        assert_eq!(Verbose { json: false }.corporate_joke(), None);
-        assert_eq!(Didactic { json: false }.corporate_joke(), None);
-        assert!(Corporate { json: false }.corporate_joke().is_some());
+    fn ci_and_corporate_close_with_an_outcome_line() {
+        assert!(!Silent.reports_outcome());
+        assert!(!Verbose { json: false }.reports_outcome());
+        assert!(!Didactic { json: false }.reports_outcome());
+        assert!(Corporate::new(false, false).reports_outcome());
+        assert!(Ci {
+            json: false,
+            no_color: false
+        }
+        .reports_outcome());
     }
 
     #[test]
@@ -345,7 +350,7 @@ mod tests {
         assert!(!Silent.ci_mode());
         assert!(!Verbose { json: false }.ci_mode());
         assert!(!Didactic { json: false }.ci_mode());
-        assert!(!Corporate { json: false }.ci_mode());
+        assert!(!Corporate::new(false, false).ci_mode());
         assert!(Ci {
             json: false,
             no_color: false

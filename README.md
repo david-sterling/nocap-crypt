@@ -112,7 +112,16 @@ Are you a manager worried about incorporating a tool called `nocap-crypt` into y
 By using `nocap-crypt`, you achieve enterprise-grade volume encryption without the catastrophic `CAP_SYS_ADMIN` capability risks associated with traditional containerized `dm-crypt`.
 
 ### The Boss Key (`--governance`)
-If you need to take a screenshot for Jira to prove compliance to your CISO, pass the `--governance` flag. It turns off all MUGA/4chan UI, disables the ASCII animations, and formats the output into a sterile, overpriced-enterprise-tier log — safe to screenshare.
+If you need to take a screenshot for Jira to prove compliance to your CISO, pass the `--governance` flag. It turns off all MUGA/4chan UI, disables the ASCII animations, and formats the output as an IBM-mainframe-style job log: a message ID with a severity letter on every line, glorious 3270 console colors, the standards each cipher rests on, and a closing return code. Add `--no-color` for black and white.
+
+```text
+NCC0010I CIPHER AES-XTS-PLAIN64 KEY AES-256
+NCC0011I PER FIPS 197 / NIST SP 800-38E / IEEE STD 1619
+NCC0031I PHASE ENCRYPT COMPLETE - ELAPSED 00:00:00.12 - THROUGHPUT 2375.2 MB/S
+NCC0040I ENTROPY 8.0000 BITS/BYTE - CHI-SQUARE UNIFORM AT 95 PCT: YES
+NCC0098I VALUE DELIVERED. STAKEHOLDERS ALIGNED. SYNERGY IS BUSSIN. NO CAP, FR FR.
+NCC0099I JOB ENDED - COMPLETED SUCCESSFULLY - ELAPSED 00:00:00.42 - RETURN CODE 0000
+```
 
 <p align="center">
   <img src="gifs/demo-corporate.gif" alt="nocap-crypt --governance mode" width="800">

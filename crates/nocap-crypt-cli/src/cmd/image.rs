@@ -489,15 +489,6 @@ fn run_encrypt_impl(
             text: nocap_crypt_ui::explain_headerless_plain_reference().to_string(),
         });
     }
-    if let Some(joke) = reporter.corporate_joke() {
-        reporter.report(Event::Message {
-            text: format!("WARNING: {joke}"),
-        });
-        reporter.report(Event::Message {
-            text: "SECURING VOLUME ANYWAY.".to_string(),
-        });
-    }
-
     let hw = nocap_crypt_sysinfo::detect_hw_accel();
     reporter.report(Event::HardwareAccelPath {
         description: hw.active_path_description.clone(),

@@ -22,7 +22,7 @@ pub fn build_reporter(
     } else if ci {
         Box::new(Ci { json, no_color })
     } else if governance {
-        Box::new(Corporate { json })
+        Box::new(Corporate::new(json, no_color))
     } else if didactic {
         Box::new(Didactic { json })
     } else if verbose {
@@ -37,6 +37,7 @@ pub fn build_reporter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nocap_crypt_ui::ProgressFlavor;
 
     #[test]
     fn quiet_wins_over_everything() {
@@ -50,14 +51,14 @@ mod tests {
     fn ci_wins_over_governance_didactic_and_verbose() {
         let r = build_reporter(false, true, true, true, true, false, false);
         assert!(r.ci_mode());
-        assert!(r.corporate_joke().is_none());
+        assert_eq!(r.boot_banner(), None);
         assert!(!r.narrates());
     }
 
     #[test]
     fn governance_wins_over_didactic_and_verbose() {
         let r = build_reporter(false, false, true, true, true, false, false);
-        assert!(r.corporate_joke().is_some());
+        assert_eq!(r.progress_flavor(), ProgressFlavor::Sterile);
         assert!(!r.narrates());
         assert!(!r.ci_mode());
     }
@@ -72,7 +73,7 @@ mod tests {
     fn default_is_informative() {
         let r = build_reporter(false, false, false, false, false, false, false);
         assert!(!r.narrates());
-        assert!(r.corporate_joke().is_none());
+        assert_eq!(r.progress_flavor(), ProgressFlavor::Meme);
         assert!(!r.ci_mode());
     }
 }
