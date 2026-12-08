@@ -42,6 +42,9 @@ jobs:
   build:
     name: ${{ matrix.feature }} / ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    # Hosted macOS arm64 runners are often unavailable ("job was not
+    # acquired by Runner"); as in ci.yml, that must not fail the run.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:

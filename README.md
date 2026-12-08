@@ -83,6 +83,20 @@ cargo build --release --features legacy-xts-mode  # xts-mode crate
 
 Figures are end-to-end throughput of `nocap-crypt bench` with one worker on an 11th-gen Core i5. From about four workers up, all of them are limited by disk and memory, not by the cipher, so the choice matters mostly on small core counts and CPU-limited containers.
 
+Where the two AWS-LC builds work. CI builds each cell and, except for ARMv7, runs an encrypt/decrypt round trip with the result (`.github/workflows/backends.yml`):
+
+| Target | `aws-lc` | `aws-lc-fips` | How it is built |
+|---|---|---|---|
+| Linux x86_64 (glibc) | ✅ | ✅ | Native. FIPS needs clang when the system GCC is 15 or newer. |
+| Linux x86_64 static (musl) | ✅ | ✅ | In an Alpine container with clang. Fully static, FIPS mode on. |
+| Linux arm64 (glibc) | ✅ | ✅ | Native on an arm64 host, with GCC 13. |
+| Linux arm64 static (musl) | ✅ | ✅ | In an Alpine container with clang. |
+| Linux ARMv7 | ✅ build only | ❌ | Cross-compiled; needs `bindgen`. The FIPS module's build does not support 32-bit targets. |
+| macOS arm64 | ✅ | not verified | The FIPS job has not yet obtained a hosted macOS runner. |
+| Windows x86_64 | ✅ | ✅ | Native (MSVC). With FIPS the module is a separate DLL, `aws_lc_fips_*_crypto.dll`, which must sit beside the executable or on `PATH`. |
+
+The release binaries use the default pure-Rust build; these are for building your own.
+
 **What the FIPS build is, and is not.** With `aws-lc-fips`, every AES-256-XTS operation is performed by the AWS-LC FIPS module, and each run logs the module's own version and mode:
 
 ```
