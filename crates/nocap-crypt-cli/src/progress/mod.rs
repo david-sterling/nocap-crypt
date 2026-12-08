@@ -113,12 +113,18 @@ impl LiveProgress {
 
         match flavor {
             ProgressFlavor::Sterile => {
-                if let Ok(style) = ProgressStyle::with_template(
-                    "{prefix}: [{bar:40}] {percent}% (Completed in {elapsed_precise})",
-                ) {
-                    bar.set_style(style.progress_chars("#>-"));
+                // The governance job log's in-flight line: same message
+                // ID shape as the reporter's lines, 3270 colors unless
+                // --no-color.
+                let template = if no_color {
+                    "{prefix} [{wide_bar}] {percent:>3}% {bytes_per_sec} {elapsed_precise}"
+                } else {
+                    "{prefix:.cyan} [{wide_bar:.green/blue}] {percent:>3.white.bold}% {bytes_per_sec:.green} {elapsed_precise:.white.bold}"
+                };
+                if let Ok(style) = ProgressStyle::with_template(template) {
+                    bar.set_style(style.progress_chars("=>."));
                 }
-                bar.set_prefix(context.clone());
+                bar.set_prefix(format!("NCC0020I {}", context.to_uppercase()));
             }
             ProgressFlavor::Meme => {
                 let template = if no_color {
@@ -326,6 +332,29 @@ mod tests {
         assert!(!nocap_crypt_ui::SATIRICAL_QUOTES.is_empty());
         for quote in nocap_crypt_ui::SATIRICAL_QUOTES {
             assert!(!quote.trim().is_empty());
+        }
+    }
+
+    #[test]
+    fn every_flavor_starts_and_finishes_with_and_without_color() {
+        // A bad indicatif template or tick set panics at start(), and
+        // only on the path that actually builds that flavor's bar.
+        for flavor in [
+            ProgressFlavor::Sterile,
+            ProgressFlavor::Meme,
+            ProgressFlavor::Didactic,
+        ] {
+            for no_color in [false, true] {
+                let progress =
+                    LiveProgress::start(1 << 20, 8, "aes-xts-plain64", true, flavor, no_color)
+                        .expect("enabled progress");
+                // The bar's thread only exits once every byte is
+                // accounted for.
+                for index in 0..8 {
+                    progress.observer().range_finished(index, (1 << 20) / 8);
+                }
+                progress.finish();
+            }
         }
     }
 

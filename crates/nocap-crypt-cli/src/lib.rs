@@ -50,7 +50,9 @@ pub struct Cli {
     /// The default output plus narration explaining each step.
     #[arg(long, global = true)]
     didactic: bool,
-    /// The Boss Key: sterile enterprise-log output, no MUGA/4chan UI,
+    /// The Boss Key: IBM-mainframe-style job log (message IDs, 3270
+    /// colors, closing return code; --no-color for black and white),
+    /// no MUGA/4chan UI,
     /// no hardware flexing, no ASCII art. Wins over --redpill,
     /// --didactic, and -v (but not -q or --ci).
     #[arg(long, global = true)]
@@ -198,7 +200,7 @@ pub fn run() {
     let start = Instant::now();
     let exit = run_command(&cli, reporter.as_ref(), json, show_progress);
 
-    if reporter.ci_mode() {
+    if reporter.reports_outcome() {
         reporter.report(Event::Outcome {
             success: exit == ExitCode::Success,
             error_code: exit.error_code(),

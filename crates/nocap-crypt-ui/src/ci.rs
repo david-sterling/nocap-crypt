@@ -110,13 +110,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ci_has_no_boot_banner_and_no_jokes() {
+    fn ci_has_no_boot_banner() {
         let ci = Ci {
             json: false,
             no_color: false,
         };
         assert_eq!(ci.boot_banner(), None);
-        assert_eq!(ci.corporate_joke(), None);
     }
 
     #[test]
