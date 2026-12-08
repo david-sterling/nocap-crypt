@@ -127,6 +127,47 @@ nocap-crypt --governance image encrypt --input target.sqfs --output target.sqfs.
 
 ---
 
+## ⚛️ Post-Quantum Note (Will a Quantum Computer Cook My Image?)
+
+Short answer: not through the cipher. Through your key handling, maybe.
+
+**The cipher is fine.** `nocap-crypt` only uses AES-256: `aes-xts-plain64` takes a 64-byte key (two AES-256 keys) and `aes-cbc-essiv:sha256` takes a 32-byte key. The best known quantum attack on a symmetric cipher is Grover's algorithm, which halves the effective key strength: AES-256 drops to roughly 128 bits of security. That is still out of reach, and Grover parallelizes badly, so the real-world cost is higher than the number suggests. This is why NIST did not standardize a "post-quantum block cipher": there is nothing to replace. CNSA 2.0 simply requires AES-256, which is what you already get here.
+
+**The NIST post-quantum standards are about keys, not bulk data.** FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA) replace RSA and elliptic curves, which Shor's algorithm breaks outright. `nocap-crypt` uses neither. The exposure is in whatever *you* use to move or store the key file.
+
+### Where to be careful: key management
+
+* **Generate, don't invent.** Use `nocap-crypt keygen` (OS CSPRNG, full 256-bit strength). A key derived from a passphrase is only as strong as the passphrase, with or without quantum computers. If you must, use a memory-hard KDF (Argon2id).
+* **Harvest now, decrypt later.** If the key ever travels wrapped with RSA or ECDH (classic TLS, PGP, an RSA-wrapped key blob), someone recording it today can unwrap it once a large quantum computer exists, and then decrypt the image. The image outlives the transport.
+* **Wrap keys with a hybrid KEM.** Use X25519 + ML-KEM-768 (for example the `X25519MLKEM768` group in TLS 1.3) so the wrap holds if either one survives. Wrapping under another AES-256 key (a KMS or HSM master key) is also fine.
+* **One key per image, rotate on a schedule.** It limits what a single leaked or later-broken wrap exposes.
+* **Sign what you ship.** XTS and CBC-ESSIV give confidentiality only; nobody, quantum or not, needs the key to corrupt ciphertext. Authenticate the image separately, see below.
+
+### Integrity: dm-verity and friends
+
+`nocap-crypt` does not authenticate anything, so pair it with an integrity layer. The usual one is dm-verity, and its post-quantum story has two halves:
+
+* **The hash tree is fine.** dm-verity is a Merkle tree over the image (SHA-256 by default). Grover leaves about 128 bits of preimage resistance, and quantum collision search has no practical edge over classical. SHA-512 is there if you want margin.
+* **The root-hash signature is the weak point.** It is a PKCS#7 signature, in practice RSA or ECDSA, and Shor breaks both. This is a forgery risk, not harvest-now-decrypt-later: it only bites once a quantum computer exists, but a device whose trust anchor is burned in today will still be in the field then.
+
+Where things stand (December 2026):
+
+* **Linux 7.0** added ML-DSA verification to the kernel's X.509/PKCS#7 code, first used for module signing (verify-only; signing needs OpenSSL 3.5+). **Linux 7.2** extended it to IMA/EVM.
+* dm-verity checks its root-hash signature through that same PKCS#7 verifier, so an ML-DSA-signed root hash should work on 7.0+. We have not tested this and found no documentation confirming it; test it on your kernel before you rely on it.
+* **Android 17** is adding ML-DSA to Android Verified Boot, the largest dm-verity deployment.
+* **systemd** (`systemd-repart`, `systemd-veritysetup`) documents PKCS#7 root-hash signatures only, with no post-quantum option yet.
+
+Recommendations and alternatives:
+
+* Keep dm-verity for read-only images; move the root-hash signature to ML-DSA where your kernel and tooling allow it, and use the hash-based LMS/XMSS (NIST SP 800-208) for bootloader and firmware roots of trust.
+* **composefs** (EROFS + fs-verity + overlayfs) is the alternative gaining ground: the image digest goes into a signed UKI. Same picture: the hashes are fine, the UKI's Secure Boot signature is still classical.
+* **fs-verity** is per-file and complements dm-verity on read-write filesystems; it is not a replacement.
+* **dm-integrity / authenticated encryption** uses a symmetric key, so there is no signature to break, but it needs a secret on the device and does not prove who built the image.
+
+**TL;DR:** the blocks are quantum-resistant, the envelope around your key and the signature on your root hash might not be. Guard the key file like it is the image, because it is.
+
+---
+
 ## 🤝 Contributing
 Want to add a new block cipher? Want to add a new Pepe frame? 
 Pull Requests are welcome. 
