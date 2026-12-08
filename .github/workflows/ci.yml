@@ -74,6 +74,12 @@ jobs:
   fips:
     name: aws-lc-fips
     runs-on: ubuntu-latest
+    # The FIPS module's build post-processes the compiler's assembly, and
+    # an optimized build with GCC 15 or newer produces a section it
+    # rejects (".data section found in module"). clang does not.
+    env:
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -88,7 +94,7 @@ jobs:
 
       - name: Toolchain the FIPS module is built with
         run: |
-          cc --version | head -n 1
+          "$CC" --version | head -n 1
           cmake --version | head -n 1
           go version
           perl -v | sed -n 2p

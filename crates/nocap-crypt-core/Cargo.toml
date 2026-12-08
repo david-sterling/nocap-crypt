@@ -26,8 +26,8 @@ legacy-xts-mode = ["dep:xts-mode"]
 aws-lc = ["dep:aws-lc-sys"]
 # The same wrapper on the AWS-LC FIPS module (3.x), running in FIPS
 # mode with its power-on self-tests. Needs CMake, Go and Perl as well as
-# a C compiler, and the module does not build with GCC 15 or newer: use
-# clang there (CC=clang CXX=clang++). Building this does not make the
+# a C compiler, and an optimized build of the module fails with GCC 15 or
+# newer: use clang there (CC=clang CXX=clang++). Building this does not make the
 # binary a validated module; see the README.
 aws-lc-fips = ["dep:aws-lc-fips-sys"]
 

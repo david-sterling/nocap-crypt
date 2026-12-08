@@ -71,7 +71,7 @@ Four are available at build time. All produce the same bytes; `nocap-crypt --ver
 |---|---|---|---|
 | default | This project's batched Rust | about 2.0 GB/s | Pure Rust, no `unsafe`, builds anywhere. What the release binaries use. |
 | `--features aws-lc` | [AWS-LC](https://github.com/aws/aws-lc) assembly, for AES-256 keys | about 2.7 GB/s | Needs a C compiler; adds a C library and one small `unsafe` module; binary grows from 1.8 to 4.2 MB. Other key sizes use the Rust code. |
-| `--features aws-lc-fips` | The AWS-LC **FIPS module** (3.x), for AES-256 keys | about 2.3 GB/s | Also needs CMake, Go and Perl. Does not build with GCC 15 or newer: use `CC=clang CXX=clang++`. Runs the module's self-tests at start and operates in FIPS mode. |
+| `--features aws-lc-fips` | The AWS-LC **FIPS module** (3.x), for AES-256 keys | about 2.3 GB/s | Also needs CMake, Go and Perl. An optimized build fails with GCC 15 or newer: use `CC=clang CXX=clang++`. Runs the module's self-tests at start and operates in FIPS mode. |
 | `--features legacy-xts-mode` | The `xts-mode` crate, as in 0.0.5 and earlier | about 0.5 GB/s | Kept as an independent reference and fallback. |
 
 ```bash
