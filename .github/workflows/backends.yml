@@ -106,12 +106,18 @@ jobs:
           key: ${{ matrix.feature }}-${{ matrix.target }}
 
       # An optimized FIPS build with GCC 15 or newer fails in the
-      # delocation step; clang does not.
-      - name: Use clang for the FIPS module
+      # delocation step; clang does not. Only switch where that applies:
+      # with an older GCC the module builds as it is, and on the ARM
+      # runner forcing clang breaks the module's own assembler setup.
+      - name: Use clang for the FIPS module if GCC is 15 or newer
         if: matrix.how == 'native' && runner.os == 'Linux' && matrix.feature == 'aws-lc-fips'
         run: |
-          echo "CC=clang" >> "$GITHUB_ENV"
-          echo "CXX=clang++" >> "$GITHUB_ENV"
+          gcc_major=$(cc -dumpversion | cut -d. -f1)
+          echo "system cc is GCC $gcc_major"
+          if [ "$gcc_major" -ge 15 ]; then
+            echo "CC=clang" >> "$GITHUB_ENV"
+            echo "CXX=clang++" >> "$GITHUB_ENV"
+          fi
 
       - name: ARMv7 cross toolchain and bindgen
         if: matrix.how == 'armv7'
