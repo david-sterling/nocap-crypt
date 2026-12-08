@@ -159,6 +159,6 @@ ignores trailing padding, so nothing else is needed; for a raw payload,
    `bitbake -c update_crates nocap-crypt`.
 3. If `LICENSE` changed, update the `md5` in `LIC_FILES_CHKSUM`.
 
-A recipe that lives in the repository it builds cannot name its own commit,
-so `SRCREV` points at the commit just before the release tag. The two trees
-differ only under `yocto/`; the Rust sources are identical.
+The recipe has to be updated *after* the tag exists, because it names the
+tag's commit: the tagged tree therefore still carries the previous release's
+recipe, and the recipe for a release is found on `main`, not in its tag.
