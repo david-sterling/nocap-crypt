@@ -1,0 +1,141 @@
+name: AWS-LC backends
+
+# Builds the two AWS-LC AES-XTS backends for every release target, and
+# runs the binary wherever the runner can execute it. The release
+# binaries use the pure-Rust default; this is what tells us which
+# platforms could ship an AWS-LC or FIPS build, and keeps that true.
+#
+# Heavier than CI (the FIPS module takes minutes per target), so it only
+# runs when something that affects these builds changes, weekly, or on
+# demand.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/nocap-crypt-core/**"
+      - "crates/nocap-crypt-cli/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Cross.toml"
+      - ".github/workflows/backends.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/nocap-crypt-core/**"
+      - "crates/nocap-crypt-cli/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Cross.toml"
+      - ".github/workflows/backends.yml"
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.feature }} / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [aws-lc, aws-lc-fips]
+        target:
+          - x86_64-unknown-linux-gnu
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-gnu
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-gnueabihf
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-msvc
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            run: true
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            run: true
+            musl: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            run: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            run: true
+            musl: true
+          - target: armv7-unknown-linux-gnueabihf
+            os: ubuntu-latest
+            cross: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            run: true
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            run: true
+    env:
+      FEATURE: ${{ matrix.feature }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.feature }}-${{ matrix.target }}
+
+      - name: musl C toolchain
+        if: matrix.musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install cross
+        if: matrix.cross
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cross
+
+      - name: Toolchain
+        shell: bash
+        run: |
+          (cc --version || true) 2>&1 | head -n 1
+          (clang --version || true) 2>&1 | head -n 1
+          (cmake --version || true) 2>&1 | head -n 1
+          (go version || true) 2>&1 | head -n 1
+
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
+          else
+            cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
+          fi
+
+      - name: Run
+        if: matrix.run
+        shell: bash
+        run: |
+          bin="target/$TARGET/release/nocap-crypt"
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version
+          "$bin" --version | grep -F "(xts: $FEATURE)"
+          work=$(mktemp -d)
+          head -c 20000001 /dev/urandom > "$work/in"
+          "$bin" -q keygen --output "$work/key"
+          "$bin" --ci --no-color image encrypt --input "$work/in" --output "$work/enc" --key-file "$work/key" | tee "$work/log"
+          "$bin" --ci --no-color image decrypt --input "$work/enc" --output "$work/out" --key-file "$work/key" --plaintext-len 20000001
+          cmp "$work/in" "$work/out"
+          if [ "$FEATURE" = "aws-lc-fips" ]; then
+            grep -F 'FIPS mode: on' "$work/log"
+          fi
