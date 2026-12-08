@@ -106,7 +106,8 @@ where
                 *tweak = Block::from(plain64_iv(sector.wrapping_add(i as u64)));
             }
             self.tweak.encrypt_blocks(&mut tweaks[..count]);
-            for (unit, tweak) in group.chunks_exact_mut(SECTOR).zip(&tweaks) {
+            let (units, _) = group.as_chunks_mut::<SECTOR>();
+            for (unit, tweak) in units.iter_mut().zip(&tweaks) {
                 self.crypt_unit(u128::from_le_bytes((*tweak).into()), unit, encrypt);
             }
             sector = sector.wrapping_add(count as u64);
@@ -199,7 +200,7 @@ mod tests {
                         let mut b = plain.clone();
                         // The reference takes a u128 index; reproduce
                         // the 64-bit wrap sector by sector.
-                        for (i, unit) in b.chunks_exact_mut(SECTOR).enumerate() {
+                        for (i, unit) in b.as_chunks_mut::<SECTOR>().0.iter_mut().enumerate() {
                             let sector = first.wrapping_add(i as u64);
                             reference.encrypt_sector(unit, plain64(sector as u128));
                         }
