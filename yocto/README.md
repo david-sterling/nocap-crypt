@@ -159,6 +159,6 @@ ignores trailing padding, so nothing else is needed; for a raw payload,
    `bitbake -c update_crates nocap-crypt`.
 3. If `LICENSE` changed, update the `md5` in `LIC_FILES_CHKSUM`.
 
-For 0.0.5 the `SRCREV` in this directory is the commit that set the version to
-0.0.5 on `main`; it must be moved to the `v0.0.5` tag commit once that tag
-exists.
+The recipe has to be updated *after* the tag exists, because it names the
+tag's commit: the tagged tree therefore still carries the previous release's
+recipe, and the recipe for a release is found on `main`, not in its tag.
