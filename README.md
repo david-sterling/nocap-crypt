@@ -51,13 +51,25 @@ Prebuilt binaries are attached to every [release](https://github.com/david-sterl
 | the six above with `-fips` appended | Same platforms, AES-256-XTS done inside the AWS-LC FIPS module. On Windows and macOS the module is a separate library (a DLL / a dylib) shipped in the same archive; keep it beside the executable. | AWS-LC FIPS module |
 | `nocap-crypt-linux-armv7` | 32-bit ARM, glibc | **batched Rust** (a different backend) |
 
-From 0.0.6 on, the release binaries use AWS-LC for AES-256-XTS, and each has a `-fips` twin. The ARMv7 binary is the exception: it uses this project's own Rust implementation, because the FIPS module does not exist for 32-bit ARM and the ARMv7 AWS-LC build is not run-tested in CI. There is no ARMv7 `-fips` asset.
+From 0.1.0 on, the release binaries use AWS-LC for AES-256-XTS, and each has a `-fips` twin. The ARMv7 binary is the exception: it uses this project's own Rust implementation, because the FIPS module does not exist for 32-bit ARM and the ARMv7 AWS-LC build is not run-tested in CI. There is no ARMv7 `-fips` asset.
 
 All of them produce the same bytes. Every archive has a `BUILD-INFO.txt` naming its backend, and the binary says so itself:
 
 ```console
 $ nocap-crypt --version
-nocap-crypt 0.0.6 (xts: aws-lc)
+nocap-crypt 0.1.0 (xts: aws-lc)
+```
+
+Each archive also contains:
+
+* `BUILD-INFO.txt`: the backend, and what the binary needs from the system it runs on. For the glibc builds that is the minimum glibc version and the shared libraries it loads; for the static builds, nothing; for macOS the minimum OS version; for Windows the DLLs.
+* `THIRD-PARTY-LICENSES.txt`: the licence texts of everything linked into that binary, AWS-LC included.
+
+A release is published only when every asset built and passed its checks, together with a `SHA256SUMS` file and a signed build provenance record:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify nocap-crypt-linux-x86_64-static.tar.gz --repo david-sterling/nocap-crypt
 ```
 
 A `-fips` asset is a build that uses a FIPS module, not a FIPS validation of nocap-crypt: see [what the FIPS build is, and is not](#choosing-the-aes-xts-implementation).
@@ -76,25 +88,25 @@ cargo build --release
 
 ### Choosing the AES-XTS implementation
 
-Four are available at build time. All produce the same bytes; `nocap-crypt --version` says which one a binary has.
+Three are available at build time. All produce the same bytes; `nocap-crypt --version` says which one a binary has.
 
 | Build | Implementation | One core | Notes |
 |---|---|---|---|
 | default | This project's batched Rust | about 2.0 GB/s | Pure Rust, no `unsafe`, builds anywhere. What a plain `cargo build` and the ARMv7 release binary use. |
 | `--features aws-lc` | [AWS-LC](https://github.com/aws/aws-lc) assembly, for AES-256 keys | about 2.7 GB/s | Needs a C compiler; adds a C library and one small `unsafe` module; binary grows from 1.8 to 4.2 MB. Other key sizes use the Rust code. |
 | `--features aws-lc-fips` | The AWS-LC **FIPS module** (3.x), for AES-256 keys | about 2.3 GB/s | Also needs CMake, Go and Perl. An optimized build fails with GCC 15 or newer: use `CC=clang CXX=clang++`. Runs the module's self-tests at start and operates in FIPS mode. |
-| `--features legacy-xts-mode` | The `xts-mode` crate, as in 0.0.5 and earlier | about 0.5 GB/s | Kept as an independent reference and fallback. |
 
 ```bash
 cargo build --release                             # batched Rust
 cargo build --release --features aws-lc           # AWS-LC
 cargo build --release --features aws-lc-fips      # AWS-LC FIPS module
-cargo build --release --features legacy-xts-mode  # xts-mode crate
 ```
+
+The `xts-mode` crate that releases up to 0.0.5 used (about 0.5 GB/s) is no longer a build option; it remains in the test suite and the fuzzer as an independent reference for the Rust implementation.
 
 Figures are end-to-end throughput of `nocap-crypt bench` with one worker on an 11th-gen Core i5. From about four workers up, all of them are limited by disk and memory, not by the cipher, so the choice matters mostly on small core counts and CPU-limited containers.
 
-Where the two AWS-LC builds work. CI builds each cell and, except for ARMv7, runs an encrypt/decrypt round trip with the result (`.github/workflows/backends.yml`):
+Where the two AWS-LC builds work. CI builds each cell and runs an encrypt/decrypt round trip with the result (`.github/workflows/backends.yml`):
 
 | Target | `aws-lc` | `aws-lc-fips` | How it is built |
 |---|---|---|---|
@@ -102,8 +114,8 @@ Where the two AWS-LC builds work. CI builds each cell and, except for ARMv7, run
 | Linux x86_64 static (musl) | ✅ | ✅ | In an Alpine container with clang. Fully static, FIPS mode on. |
 | Linux arm64 (glibc) | ✅ | ✅ | Native on an arm64 host, with GCC 13. |
 | Linux arm64 static (musl) | ✅ | ✅ | In an Alpine container with clang. |
-| Linux ARMv7 | ✅ build only | ❌ | Cross-compiled; needs `bindgen`. The FIPS module's build does not support 32-bit targets. |
-| macOS arm64 | ✅ | not verified | The FIPS job has not yet obtained a hosted macOS runner. |
+| Linux ARMv7 | ✅ | ❌ | Cross-compiled; needs `bindgen`. Run in CI under qemu-user. The FIPS module's build does not support 32-bit targets. |
+| macOS arm64 | ✅ | ✅ | The FIPS build needs Go installed. Its module is a dylib (`libaws_lc_fips_*_crypto.dylib`) that must be found at run time, e.g. beside the executable. |
 | Windows x86_64 | ✅ | ✅ | Native (MSVC). With FIPS the module is a separate DLL, `aws_lc_fips_*_crypto.dll`, which must sit beside the executable or on `PATH`. |
 
 The release binaries use `aws-lc` and, for the `-fips` assets, `aws-lc-fips` (ARMv7: the default); see [Installation](#-installation).
@@ -124,7 +136,8 @@ That is evidence of *which module did the cryptography*. It is not a certificate
   ```
 
   The `FIPS mode: on` line is printed only for a run the module actually performed.
-* Key generation uses the operating system's random generator, and the entropy check runs in Rust code; neither is inside the module.
+* `keygen` in a FIPS build draws the key from the module's own approved random generator (DRBG) and says so (`key material source: AWS-LC FIPS module DRBG`). Other builds use the operating system's generator. A key file made elsewhere is used as it is: the tool cannot know how it was generated.
+* The entropy check on the output is a sanity check in Rust code, outside the module.
 * The governance banner still says "self-assessed, not lab validated", because that remains true of the tool as a whole.
 
 ## 🛠️ Usage

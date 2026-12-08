@@ -4,8 +4,15 @@ on:
   push:
     tags:
       - "v*"
-  # Dry run: builds and checks every asset, publishes nothing.
+  # Dry run: builds, checks and packages every asset, publishes nothing.
   workflow_dispatch:
+  # The same dry run for a pull request that changes how releases are
+  # made, so this workflow is never first exercised by a real tag.
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/release/**"
 
 env:
   CARGO_TERM_COLOR: always
@@ -63,13 +70,18 @@ jobs:
   #   linux-armv7   AES-XTS by the batched Rust code (no feature): the FIPS
   #                 module does not exist for 32-bit ARM, and this build
   #                 keeps the older glibc baseline of the cross image.
-  # Every archive carries a BUILD-INFO.txt naming its backend, and
-  # `nocap-crypt --version` prints it.
+  # Every archive carries:
+  #   BUILD-INFO.txt             backend, and what the binary needs from
+  #                              the system (glibc version, libraries)
+  #   LICENSE                    this project's licence
+  #   THIRD-PARTY-LICENSES.txt   licences of everything linked in
+  # These jobs only build and hand their archive to `publish`; nothing is
+  # released from here.
   build:
     name: ${{ matrix.asset_name }}
     needs: verify
     permissions:
-      contents: write
+      contents: read
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -105,8 +117,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Also for the Alpine builds: the host's cargo reads the dependency
+      # graph for the licence file.
       - name: Install Rust
-        if: matrix.how != 'alpine'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
@@ -207,48 +220,123 @@ jobs:
           bin="target/$TARGET/release/$BIN_NAME"
           [ -f "$bin.exe" ] && bin="$bin.exe"
           cp "$bin" "$ASSET/"
-          [ -f LICENSE ] && cp LICENSE "$ASSET/" || true
+          packaged="$ASSET/$(basename "$bin")"
+          cp LICENSE "$ASSET/"
+
+          # Licences of everything linked into this particular binary.
+          py=$(command -v python3 || command -v python)
+          "$py" scripts/release/third-party-licenses.py \
+            --target "$TARGET" --features "$FEATURE" "$ASSET/THIRD-PARTY-LICENSES.txt"
+
+          # On Windows and macOS the FIPS module cannot be linked
+          # statically; it is a DLL / dylib that ships beside the
+          # executable.
+          module=""
+          if [ "$BACKEND" = "aws-lc-fips" ] && [ "$RUNNER_OS" = "Windows" ]; then
+            module=$(find "target/$TARGET/release" -name "*crypto*.dll" | head -n 1)
+            [ -n "$module" ] || { echo "::error::FIPS module DLL not found"; exit 1; }
+            cp "$module" "$ASSET/"
+          fi
+          # The macOS executable looks the dylib up through @rpath, so
+          # point that at its own directory, re-sign (editing the binary
+          # invalidates the ad-hoc signature arm64 requires), and prove
+          # the packaged pair runs with no environment help.
+          if [ "$BACKEND" = "aws-lc-fips" ] && [ "$RUNNER_OS" = "macOS" ]; then
+            module=$(find "target/$TARGET/release" -name "*crypto*.dylib" | head -n 1)
+            [ -n "$module" ] || { echo "::error::FIPS module dylib not found"; exit 1; }
+            cp "$module" "$ASSET/"
+            install_name_tool -add_rpath @executable_path "$packaged"
+            codesign --force --sign - "$packaged"
+            (unset DYLD_LIBRARY_PATH; "$packaged" --version | grep -F "(xts: aws-lc-fips)")
+          fi
+
           {
             echo "nocap-crypt $GITHUB_REF_NAME ($GITHUB_SHA)"
             echo "target:      $TARGET"
             echo "xts backend: $BACKEND"
             case "$BACKEND" in
-              aws-lc)      echo "AES-256-XTS is done by AWS-LC, statically linked." ;;
-              aws-lc-fips) echo "AES-256-XTS is done inside the AWS-LC FIPS module."
-                           echo "This is not a FIPS validation of nocap-crypt; see the README." ;;
+              aws-lc)      echo "AES-256-XTS is done by AWS-LC, statically linked into the executable." ;;
+              aws-lc-fips) echo "AES-256-XTS is done inside the AWS-LC FIPS module; encrypting any other"
+                           echo "mode is refused. This is not a FIPS validation of nocap-crypt; see the README." ;;
               batched)     echo "AES-XTS is done by nocap-crypt's own Rust code (no AWS-LC)."
                            echo "Output is byte-identical to the other builds." ;;
             esac
+            echo
+            echo "What this binary needs from the system"
+            echo "--------------------------------------"
+            bash scripts/release/binary-deps.sh "$packaged"
+            if [ -n "$module" ]; then
+              echo
+              echo "$(basename "$module") in the list above is the AWS-LC FIPS module. It is"
+              echo "in this archive and must stay in the same directory as the executable."
+            fi
+            echo
+            echo "Licences: LICENSE (nocap-crypt), THIRD-PARTY-LICENSES.txt (everything linked in)."
           } > "$ASSET/BUILD-INFO.txt"
-          # On Windows the FIPS module is a DLL that must sit beside the
-          # executable.
-          if [ "$RUNNER_OS" = "Windows" ] && [ "$BACKEND" = "aws-lc-fips" ]; then
-            dll=$(find "target/$TARGET/release" -name "*crypto*.dll" | head -n 1)
-            [ -n "$dll" ] || { echo "::error::FIPS module DLL not found"; exit 1; }
-            cp "$dll" "$ASSET/"
-          fi
-          # On macOS it is a dylib. The executable looks it up through
-          # @rpath, so point that at its own directory, re-sign (editing
-          # the binary invalidates the ad-hoc signature arm64 requires),
-          # and prove the packaged pair runs with no environment help.
-          if [ "$RUNNER_OS" = "macOS" ] && [ "$BACKEND" = "aws-lc-fips" ]; then
-            dylib=$(find "target/$TARGET/release" -name "*crypto*.dylib" | head -n 1)
-            [ -n "$dylib" ] || { echo "::error::FIPS module dylib not found"; exit 1; }
-            cp "$dylib" "$ASSET/"
-            install_name_tool -add_rpath @executable_path "$ASSET/$BIN_NAME"
-            codesign --force --sign - "$ASSET/$BIN_NAME"
-            (unset DYLD_LIBRARY_PATH; "$ASSET/$BIN_NAME" --version | grep -F "(xts: aws-lc-fips)")
-          fi
+          cat "$ASSET/BUILD-INFO.txt"
           ls -l "$ASSET"
+
           if [ "${{ matrix.ext }}" = "zip" ]; then
             7z a "$ASSET.zip" "./$ASSET/*"
           else
             tar czf "$ASSET.tar.gz" "$ASSET"
           fi
 
-      - name: Upload release asset
+      - name: Hand the archive to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset_name }}
+          path: ${{ matrix.asset_name }}.${{ matrix.ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # All or nothing: runs only if every build above succeeded, so a
+  # release never appears with some of its assets missing. Writes
+  # SHA256SUMS over all archives, records build provenance for them, and
+  # creates the release in one step. A manual run stops before
+  # publishing and leaves the archives as workflow artifacts.
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          ls -l
+          count=$(ls | wc -l)
+          [ "$count" -eq 13 ] || { echo "::error::expected 13 archives, found $count"; exit 1; }
+          sha256sum nocap-crypt-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Keep the checksums of a dry run
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+
+      # Signed statement, kept by GitHub, that these exact files were
+      # built by this workflow at this commit. Check one with:
+      #   gh attestation verify <file> --repo david-sterling/nocap-crypt
+      - name: Build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Publish the release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          files: ${{ matrix.asset_name }}.${{ matrix.ext }}
+          files: dist/*
           fail_on_unmatched_files: true

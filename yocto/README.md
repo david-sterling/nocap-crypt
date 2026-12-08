@@ -1,6 +1,6 @@
 # nocap-crypt for Yocto / OpenEmbedded
 
-`meta-nocap-crypt` is a small layer that builds `nocap-crypt` 0.0.5 with the
+`meta-nocap-crypt` is a small layer that builds `nocap-crypt` 0.1.0 with the
 standard `cargo` class and adds an image conversion type, so an image can be
 encrypted as a normal step of the build, on the build host, without root, a
 loop device or `dm-crypt`.
@@ -19,8 +19,8 @@ yocto/meta-nocap-crypt/
 ├── conf/layer.conf
 ├── classes/nocap-crypt-image.bbclass          image conversion type "nocap"
 └── recipes-security/nocap-crypt/
-    ├── nocap-crypt_0.0.5.bb                   target, native and nativesdk
-    └── nocap-crypt-crates.inc                 86 crates.io dependencies, with checksums
+    ├── nocap-crypt_0.1.0.bb                   target, native and nativesdk
+    └── nocap-crypt-crates.inc                 115 crates.io dependencies, with checksums
 ```
 
 ## Requirements
@@ -53,6 +53,32 @@ bitbake nativesdk-nocap-crypt   # for an SDK
 The native binary lands in the recipe sysroot of whatever depends on
 `nocap-crypt-native`, as `nocap-crypt`.
 
+### Which AES-XTS implementation the recipe builds
+
+By default the recipe builds the project's own Rust implementation
+(`nocap-crypt --version` prints `xts: batched`). It needs nothing beyond the
+Rust toolchain. The prebuilt release binaries use AWS-LC instead; both produce
+the same bytes, so an image encrypted by one is decrypted by the other.
+
+Two `PACKAGECONFIG` options select the other builds. **Neither has been built
+under bitbake**:
+
+```
+PACKAGECONFIG:pn-nocap-crypt-native = "aws-lc"        # AWS-LC, about a third faster on one core
+PACKAGECONFIG:pn-nocap-crypt-native = "aws-lc-fips"   # AWS-LC FIPS module
+```
+
+* `aws-lc` compiles AWS-LC from source with the recipe's C compiler. For
+  targets without pregenerated bindings (32-bit ARM among them) it also needs
+  `bindgen` and libclang, which this layer does not provide.
+* `aws-lc-fips` additionally pulls in `cmake-native`, `go-native` and
+  `perl-native`, exists for 64-bit x86 and ARM only, and refuses to encrypt
+  anything but AES-256-XTS. Using a FIPS module does not make the build a
+  validated one; see the main README.
+
+The crate list includes the AWS-LC crates either way, because it mirrors
+`Cargo.lock`; they are fetched but not compiled unless an option is set.
+
 ## Encrypt an image during the build
 
 In the image recipe, or in `local.conf` for every image:
@@ -74,7 +100,7 @@ type: `ext4.nocap`, `squashfs-xz.nocap`, and so on. The output is
 | `NOCAP_CRYPT_KEY_FILE` | empty (build fails) | Raw key file: 64 bytes for XTS, 32 for CBC |
 | `NOCAP_CRYPT_CIPHER` | `aes-xts-plain64` | Or `aes-cbc-essiv:sha256` |
 | `NOCAP_CRYPT_EXTRA_ARGS` | empty | Extra global options, placed before the subcommand |
-| `NOCAP_CRYPT_ENCRYPT_ARGS` | empty | Extra `image encrypt` options, e.g. `--no-entropy-check` (0.0.6+) |
+| `NOCAP_CRYPT_ENCRYPT_ARGS` | empty | Extra `image encrypt` options, e.g. `--no-entropy-check` (0.1.0+) |
 
 Create a key once, outside the build tree:
 
@@ -110,17 +136,17 @@ Problems are raised the BitBake way:
   ERROR: ... nocap-crypt failed with exit code 7 while encrypting core-image-minimal-qemux86-64.squashfs:
          outcome: failure [NC-007] I/O error (0.0s)
   ```
-* **`bbwarn`** for every line the tool tags `[WARN ]` (0.0.6 and later), for
+* **`bbwarn`** for every line the tool tags `[WARN ]` (0.1.0 and later), for
   example ciphertext that does not look random. The build continues and the
   warning is counted in the summary.
 
 The exit codes are stable and listed in the main README (`NC-003` key
 validation, `NC-004` entropy check, `NC-007` I/O, ...).
 
-From 0.0.6 the tool stages its output as `<image>.<type>.nocap.nocap-partial`
+From 0.1.0 the tool stages its output as `<image>.<type>.nocap.nocap-partial`
 and renames it on success, so a failed conversion never leaves a `.nocap`
-file in the deploy directory. With the 0.0.5 recipe in this layer, the class
-still works; it just has no warnings to relay and no staging.
+file in the deploy directory. The class also works with a 0.0.5
+binary; it just has no warnings to relay and no staging.
 
 ## Use the image on the target
 

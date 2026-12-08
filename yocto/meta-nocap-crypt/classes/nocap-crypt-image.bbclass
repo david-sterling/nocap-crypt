@@ -15,7 +15,7 @@ NOCAP_CRYPT_KEY_FILE ?= ""
 NOCAP_CRYPT_CIPHER ?= "aes-xts-plain64"
 # Extra global options, placed before the subcommand.
 NOCAP_CRYPT_EXTRA_ARGS ?= ""
-# Extra `image encrypt` options, e.g. "--no-entropy-check" (0.0.6+) to
+# Extra `image encrypt` options, e.g. "--no-entropy-check" (0.1.0+) to
 # skip the statistical pass over the output on large images.
 NOCAP_CRYPT_ENCRYPT_ARGS ?= ""
 
@@ -26,11 +26,11 @@ CONVERSION_CMD:nocap = "nocap_crypt_encrypt ${IMAGE_NAME}.${type}"
 # --ci gives one plain line per event (no cursor redraws) and --no-color
 # keeps escape codes out of the task log. The tool's exit code is the
 # contract: 0 is success, anything else stops the build with bbfatal.
-# Lines the tool tags [WARN ] (0.0.6+) are repeated as bbwarn, so they
+# Lines the tool tags [WARN ] (0.1.0+) are repeated as bbwarn, so they
 # show in the build summary and not only in the task log.
 #
 # The tool writes to <output>.nocap-partial and renames on success
-# (0.0.6+), so a failed step never leaves a .nocap file behind.
+# (0.1.0+), so a failed step never leaves a .nocap file behind.
 nocap_crypt_encrypt() {
     if [ -z "${NOCAP_CRYPT_KEY_FILE}" ]; then
         bbfatal "NOCAP_CRYPT_KEY_FILE is not set: the 'nocap' image conversion needs a key file"
