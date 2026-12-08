@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [key_material, cipher_spec, luks_header, sector_roundtrip]
+        target: [key_material, cipher_spec, luks_header, sector_roundtrip, xts_differential]
     env:
       SECONDS_PER_TARGET: ${{ inputs.seconds || (github.event_name == 'schedule' && '600') || '60' }}
     steps:

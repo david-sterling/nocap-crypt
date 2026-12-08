@@ -51,6 +51,14 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
+      # The default build uses this repository's batched AES-XTS; the
+      # `legacy-xts-mode` feature swaps in the `xts-mode` crate. Both
+      # must keep compiling and passing the same known-answer tests.
+      - name: Test with the legacy XTS backend
+        run: |
+          cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/legacy-xts-mode --all-targets -- -D warnings
+          cargo test --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/legacy-xts-mode
+
   # The ARM release targets are built with `cross`; build them here too so a
   # breakage shows up on the PR instead of on the release tag.
   cross:

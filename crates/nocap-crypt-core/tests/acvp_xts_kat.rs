@@ -105,6 +105,60 @@ fn run_case(v: &RawVector) {
     }
 }
 
+/// The same vectors through this crate's own batched XTS. It only
+/// handles whole 16-byte blocks (sectors always are), so vectors that
+/// need ciphertext stealing are skipped and counted.
+fn run_case_batched(v: &RawVector) -> bool {
+    use nocap_crypt_core::xts::BatchedXts;
+
+    let key = hex::decode(&v.key).unwrap();
+    let pt = hex::decode(&v.pt).unwrap();
+    let ct = hex::decode(&v.ct).unwrap();
+    if pt.len() % 16 != 0 {
+        return false;
+    }
+    let tweak: [u8; 16] = hex::decode(&v.tweak).unwrap().try_into().unwrap();
+    let (k1, k2) = key.split_at(key.len() / 2);
+    let encrypt = v.direction == "encrypt";
+    let mut buf = if encrypt { pt.clone() } else { ct.clone() };
+
+    macro_rules! run {
+        ($cipher:ty) => {{
+            let xts = BatchedXts::new(
+                <$cipher>::new(k1.try_into().unwrap()),
+                <$cipher>::new(k2.try_into().unwrap()),
+            );
+            if encrypt {
+                xts.encrypt_unit(tweak, &mut buf);
+            } else {
+                xts.decrypt_unit(tweak, &mut buf);
+            }
+        }};
+    }
+    match v.key_len {
+        128 => run!(Aes128),
+        256 => run!(Aes256),
+        other => panic!("tc {}: unexpected keyLen {}", v.tc_id, other),
+    }
+    let expected = if encrypt { &ct } else { &pt };
+    assert_eq!(&buf, expected, "tc {} ({}) mismatch", v.tc_id, v.direction);
+    true
+}
+
+#[test]
+fn acvp_vectors_through_the_batched_implementation() {
+    let raw = include_str!("vectors/acvp-aes-xts-1.0.json");
+    let vectors: Vec<RawVector> = serde_json::from_str(raw).expect("fixture must parse");
+    let checked = vectors.iter().filter(|v| run_case_batched(v)).count();
+    // Guards against the filter quietly skipping everything.
+    assert!(
+        checked >= 100,
+        "only {checked} of {} vectors were block-aligned",
+        vectors.len()
+    );
+    println!("batched XTS: {checked} of {} ACVP vectors", vectors.len());
+}
+
 #[test]
 fn acvp_aes_xts_1_0_known_answer_vectors() {
     let raw = include_str!("vectors/acvp-aes-xts-1.0.json");

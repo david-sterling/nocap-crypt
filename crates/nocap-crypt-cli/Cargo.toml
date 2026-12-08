@@ -8,6 +8,10 @@ license-file.workspace = true
 name = "nocap-crypt"
 path = "src/main.rs"
 
+[features]
+# See nocap-crypt-core: build with the pre-0.0.6 XTS implementation.
+legacy-xts-mode = ["nocap-crypt-core/legacy-xts-mode"]
+
 [dependencies]
 nocap-crypt-core = { workspace = true }
 nocap-crypt-keymgmt = { workspace = true }
