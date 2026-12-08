@@ -47,7 +47,7 @@ pub fn run(args: &EntropyArgs, reporter: &dyn Reporter) -> ExitCode {
 
     reporter.report(Event::EntropyScore {
         bits_per_byte: report.overall_shannon_bits_per_byte,
-        chi_square_uniform_95: false,
+        chi_square_uniform_95: report.is_uniform(1.645),
     });
     if reporter.narrates() {
         reporter.report(Event::Narration {
