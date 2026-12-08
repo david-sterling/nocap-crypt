@@ -10,12 +10,12 @@
 //! workqueue design historically (see `concurrency.rs` module docs).
 
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use nocap_crypt_blockio::SectorFile;
 use nocap_crypt_core::{SectorEngine, SECTOR_SIZE};
 use rayon::prelude::*;
 
+use crate::blockmap::RangeObserver;
 use crate::concurrency::Concurrency;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,10 +58,11 @@ pub fn chunk_ranges(data_len: u64, chunk_sectors: u64) -> Vec<SectorRange> {
 /// block, handled by the caller) stay untouched/sparse — see
 /// `nocap-crypt-blockio::create_sparse_output`.
 ///
-/// `progress`, if given, is incremented (relaxed, `fetch_add`) by the
-/// real byte count of each range as it completes — a caller can poll
-/// it from another thread for a live throughput display driven by
-/// actual completed work, not a simulated animation.
+/// `progress`, if given, is told as each range starts and again (with
+/// the real byte count) as it completes — a caller can poll it from
+/// another thread for a live display driven by actual work, not a
+/// simulated animation. A plain `AtomicU64` works as a bytes-only
+/// counter; [`crate::BlockMap`] also tracks which blocks are in flight.
 #[allow(clippy::too_many_arguments)]
 pub fn process_ranges(
     input: &SectorFile,
@@ -71,41 +72,58 @@ pub fn process_ranges(
     data_len: u64,
     concurrency: Concurrency,
     encrypt: bool,
-    progress: Option<&AtomicU64>,
+    progress: Option<&dyn RangeObserver>,
 ) -> io::Result<()> {
     match concurrency {
         Concurrency::Synchronous => {
-            for range in ranges {
-                process_one_range(input, output, engine, *range, data_len, encrypt, progress)?;
+            for (index, range) in ranges.iter().enumerate() {
+                process_one_range(
+                    input, output, engine, index, *range, data_len, encrypt, progress,
+                )?;
             }
             Ok(())
         }
-        Concurrency::GlobalPool => ranges.par_iter().try_for_each(|range| {
-            process_one_range(input, output, engine, *range, data_len, encrypt, progress)
-        }),
+        Concurrency::GlobalPool => ranges
+            .par_iter()
+            .enumerate()
+            .try_for_each(|(index, range)| {
+                process_one_range(
+                    input, output, engine, index, *range, data_len, encrypt, progress,
+                )
+            }),
         Concurrency::Fixed(num_threads) => {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(num_threads.max(1))
                 .build()
                 .map_err(io::Error::other)?;
             pool.install(|| {
-                ranges.par_iter().try_for_each(|range| {
-                    process_one_range(input, output, engine, *range, data_len, encrypt, progress)
-                })
+                ranges
+                    .par_iter()
+                    .enumerate()
+                    .try_for_each(|(index, range)| {
+                        process_one_range(
+                            input, output, engine, index, *range, data_len, encrypt, progress,
+                        )
+                    })
             })
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_one_range(
     input: &SectorFile,
     output: &SectorFile,
     engine: &SectorEngine,
+    index: usize,
     range: SectorRange,
     data_len: u64,
     encrypt: bool,
-    progress: Option<&AtomicU64>,
+    progress: Option<&dyn RangeObserver>,
 ) -> io::Result<()> {
+    if let Some(observer) = progress {
+        observer.range_started(index);
+    }
     let byte_offset = range.first_sector * SECTOR_SIZE as u64;
     let byte_len = (range.sector_count as usize) * SECTOR_SIZE;
     let mut buf = vec![0u8; byte_len];
@@ -125,8 +143,8 @@ fn process_one_range(
     }
 
     output.write_at_exact(byte_offset, &buf)?;
-    if let Some(counter) = progress {
-        counter.fetch_add(byte_len as u64, Ordering::Relaxed);
+    if let Some(observer) = progress {
+        observer.range_finished(index, byte_len as u64);
     }
     Ok(())
 }
@@ -134,6 +152,7 @@ fn process_one_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
     fn chunk_ranges_exact_multiple() {
