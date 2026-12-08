@@ -56,9 +56,12 @@ pub fn run(args: &InspectArgs, reporter: &dyn Reporter, json: bool) -> ExitCode 
     };
 
     let luks = {
-        let head = std::fs::read(&args.input)
-            .map(|d| d.into_iter().take(8).collect::<Vec<_>>())
-            .unwrap_or_default();
+        // Only the first 8 bytes matter; don't read the image for them.
+        use std::io::Read;
+        let mut head = Vec::with_capacity(8);
+        if let Ok(f) = std::fs::File::open(&args.input) {
+            let _ = f.take(8).read_to_end(&mut head);
+        }
         nocap_crypt_luks::detect_luks_header(&head)
     };
 
@@ -70,6 +73,7 @@ pub fn run(args: &InspectArgs, reporter: &dyn Reporter, json: bool) -> ExitCode 
             "overall_shannon_bits_per_byte": entropy.overall_shannon_bits_per_byte,
             "min_chunk_entropy": entropy.min_window_entropy(),
             "window_count": entropy.windows.len(),
+            "chi_square_uniform_95": entropy.is_uniform(1.645),
             "luks_header": luks.map(|v| format!("{v:?}")),
         });
         if let Ok(text) = serde_json::to_string_pretty(&payload) {
@@ -90,7 +94,7 @@ pub fn run(args: &InspectArgs, reporter: &dyn Reporter, json: bool) -> ExitCode 
     });
     reporter.report(Event::EntropyScore {
         bits_per_byte: entropy.overall_shannon_bits_per_byte,
-        chi_square_uniform_95: false,
+        chi_square_uniform_95: entropy.is_uniform(1.645),
     });
     if reporter.narrates() {
         reporter.report(Event::Narration {

@@ -1,18 +1,18 @@
-//! System introspection: cores (cgroup-aware), disk type, and the
-//! fixed chunk-dispatch size. `DispatchInfo`/`compute()` are purely
-//! informational (verbose/didactic output, explicit-override/
-//! small-file-bypass decisions callers make themselves) — as of the
-//! dm-crypt-modeled concurrency redesign (see `concurrency.rs`), they
-//! no longer pick a worker count. `effective_core_count()` on its own
-//! is the exception: `nocap-crypt-cli`'s `run()` calls it once at
-//! startup to size rayon's global pool (see that call site), so the
-//! `Concurrency::GlobalPool` default actually binds to the cgroup CPU
-//! quota rather than the host's raw core count.
-
-use std::path::Path;
+//! System introspection: the cgroup-aware core count and the fixed
+//! chunk-dispatch size. `DispatchInfo`/`compute()` are informational
+//! (verbose/didactic output); they don't pick a worker count (see
+//! `concurrency.rs`). `effective_core_count()` on its own is the
+//! exception: `nocap-crypt-cli`'s `run()` calls it once at startup to
+//! size rayon's global pool (see that call site), so the
+//! `Concurrency::GlobalPool` default binds to the cgroup CPU quota
+//! rather than the host's raw core count.
+//!
+//! This used to report the storage's rotational flag as well. It was
+//! removed: nothing consumed it, and it answered `Unknown` on the
+//! mounts this tool actually sees (overlayfs in a container,
+//! device-mapper on a workstation).
 
 use crate::cgroup::effective_quota_cores;
-use crate::diskinfo::{disk_type_for_path, DiskType};
 
 /// I/O/chunk-dispatch size in bytes — a throughput choice, deliberately
 /// a separate constant from the 512-byte `plain64` IV sector size
@@ -33,7 +33,6 @@ const CHUNK_DISPATCH_BYTES: usize = 128 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchInfo {
     pub effective_cores: usize,
-    pub disk_type: DiskType,
     pub chunk_sectors: u64,
 }
 
@@ -50,15 +49,12 @@ pub fn effective_core_count() -> usize {
     })
 }
 
-/// Gather system info relevant to `path`'s storage. An "auto" decision
-/// that can't be inspected isn't trustworthy in a CI pipeline, so
-/// verbose/didactic output should print all of this, even though (per
-/// the concurrency redesign) it no longer drives the default worker
-/// count.
-pub fn compute(path: &Path) -> DispatchInfo {
+/// Gather the system info worth printing. An "auto" decision that
+/// can't be inspected isn't trustworthy in a CI pipeline, so
+/// verbose/didactic output prints all of this.
+pub fn compute() -> DispatchInfo {
     DispatchInfo {
         effective_cores: effective_core_count(),
-        disk_type: disk_type_for_path(path),
         chunk_sectors: (CHUNK_DISPATCH_BYTES / nocap_crypt_core::SECTOR_SIZE) as u64,
     }
 }
@@ -66,15 +62,9 @@ pub fn compute(path: &Path) -> DispatchInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn dummy_path() -> PathBuf {
-        std::env::temp_dir()
-    }
-
     #[test]
     fn chunk_sectors_matches_fixed_128k_dispatch() {
-        let info = compute(&dummy_path());
+        let info = compute();
         assert_eq!(info.chunk_sectors, 256); // 128 KiB / 512
                                              // O_DIRECT writes need a 4096-byte-multiple length.
         assert_eq!(CHUNK_DISPATCH_BYTES % 4096, 0);
