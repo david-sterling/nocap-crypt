@@ -11,6 +11,10 @@ path = "src/main.rs"
 [features]
 # See nocap-crypt-core: build with the pre-0.0.6 XTS implementation.
 legacy-xts-mode = ["nocap-crypt-core/legacy-xts-mode"]
+# See nocap-crypt-core: AES-256-XTS through AWS-LC.
+aws-lc = ["nocap-crypt-core/aws-lc"]
+# See nocap-crypt-core: AES-256-XTS through the AWS-LC FIPS module.
+aws-lc-fips = ["nocap-crypt-core/aws-lc-fips"]
 
 [dependencies]
 nocap-crypt-core = { workspace = true }

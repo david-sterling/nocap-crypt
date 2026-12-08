@@ -35,8 +35,29 @@ use nocap_crypt_ui::{Event, Reporter};
 
 /// Userspace, unprivileged, dm-crypt (plain64) compatible sector-by-sector
 /// encryption tool.
+/// `--version` names the AES-XTS implementation this binary was built
+/// with, since three builds are possible and they differ in speed and
+/// in what they link. Spelled out per feature because `concat!` needs
+/// literals; a test checks it agrees with `nocap_crypt_core::XTS_BACKEND`.
+#[cfg(feature = "aws-lc-fips")]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (xts: aws-lc-fips)");
+#[cfg(all(feature = "aws-lc", not(feature = "aws-lc-fips")))]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (xts: aws-lc)");
+#[cfg(all(
+    not(feature = "aws-lc"),
+    not(feature = "aws-lc-fips"),
+    not(feature = "legacy-xts-mode")
+))]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (xts: batched)");
+#[cfg(all(
+    not(feature = "aws-lc"),
+    not(feature = "aws-lc-fips"),
+    feature = "legacy-xts-mode"
+))]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (xts: xts-mode)");
+
 #[derive(Parser, Debug)]
-#[command(name = "nocap-crypt", version, about)]
+#[command(name = "nocap-crypt", version = VERSION, about)]
 pub struct Cli {
     /// Silent mode: no stdout/stderr, communicate only via exit code.
     /// Wins over every other flag below.
@@ -339,5 +360,17 @@ mod tests {
             let cli = Cli::parse_from(["nocap-crypt", "--redpill", flag]);
             assert!(!redpill_replaces_run(&cli), "{flag} must win");
         }
+    }
+
+    #[test]
+    fn version_string_names_the_compiled_xts_backend() {
+        assert_eq!(
+            VERSION,
+            format!(
+                "{} (xts: {})",
+                env!("CARGO_PKG_VERSION"),
+                nocap_crypt_core::XTS_BACKEND
+            )
+        );
     }
 }

@@ -7,6 +7,8 @@ license-file.workspace = true
 [dependencies]
 aes = { workspace = true }
 xts-mode = { workspace = true, optional = true }
+aws-lc-sys = { workspace = true, optional = true }
+aws-lc-fips-sys = { workspace = true, optional = true }
 sha2 = { workspace = true }
 cipher = { workspace = true }
 zeroize = { workspace = true }
@@ -17,6 +19,17 @@ thiserror = { workspace = true }
 # place of this crate's batched implementation. Same output, several
 # times slower; kept as a fallback and as an independent reference.
 legacy-xts-mode = ["dep:xts-mode"]
+# Use AWS-LC's assembly AES-XTS for AES-256 keys: about 2.5x the
+# single-core speed of the batched Rust code. Brings in a C library
+# (built from source by `aws-lc-sys`, needs a C compiler) and this
+# crate's only `unsafe` block. Other key sizes keep using Rust.
+aws-lc = ["dep:aws-lc-sys"]
+# The same wrapper on the AWS-LC FIPS module (3.x), running in FIPS
+# mode with its power-on self-tests. Needs CMake, Go and Perl as well as
+# a C compiler, and an optimized build of the module fails with GCC 15 or
+# newer: use clang there (CC=clang CXX=clang++). Building this does not make the
+# binary a validated module; see the README.
+aws-lc-fips = ["dep:aws-lc-fips-sys"]
 
 [dev-dependencies]
 # Always available to tests: the batched XTS is checked against it.

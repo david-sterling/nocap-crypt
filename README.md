@@ -42,14 +42,25 @@ The kernel elites have been lying to you. They want you to believe you need `--p
 
 Prebuilt binaries are attached to every [release](https://github.com/david-sterling/nocap-crypt/releases):
 
-| Asset | For |
-|---|---|
-| `nocap-crypt-linux-x86_64-static`, `nocap-crypt-linux-arm64-static` | Any Linux of that architecture. Statically linked (musl), no dependency on the system C library: Alpine, minimal containers, older distributions, CI images. **Start here if unsure.** |
-| `nocap-crypt-linux-x86_64`, `-arm64`, `-armv7` | Linked against glibc, for distributions at least as new as the build runner |
-| `nocap-crypt-macos-arm64` | Apple Silicon |
-| `nocap-crypt-windows-x86_64` | Windows |
+| Asset | For | AES-XTS backend |
+|---|---|---|
+| `nocap-crypt-linux-x86_64-static`, `nocap-crypt-linux-arm64-static` | Any Linux of that architecture. Statically linked (musl), no dependency on the system C library: Alpine, minimal containers, older distributions, CI images. **Start here if unsure.** | AWS-LC |
+| `nocap-crypt-linux-x86_64`, `nocap-crypt-linux-arm64` | Linked against glibc, for distributions at least as new as the build runner (Ubuntu 24.04) | AWS-LC |
+| `nocap-crypt-macos-arm64` | Apple Silicon | AWS-LC |
+| `nocap-crypt-windows-x86_64` | Windows | AWS-LC |
+| the six above with `-fips` appended | Same platforms, AES-256-XTS done inside the AWS-LC FIPS module. On Windows and macOS the module is a separate library (a DLL / a dylib) shipped in the same archive; keep it beside the executable. | AWS-LC FIPS module |
+| `nocap-crypt-linux-armv7` | 32-bit ARM, glibc | **batched Rust** (a different backend) |
 
-The static builds appear from 0.0.6 on. They produce the same bytes and run at the same speed as the glibc ones.
+From 0.0.6 on, the release binaries use AWS-LC for AES-256-XTS, and each has a `-fips` twin. The ARMv7 binary is the exception: it uses this project's own Rust implementation, because the FIPS module does not exist for 32-bit ARM and the ARMv7 AWS-LC build is not run-tested in CI. There is no ARMv7 `-fips` asset.
+
+All of them produce the same bytes. Every archive has a `BUILD-INFO.txt` naming its backend, and the binary says so itself:
+
+```console
+$ nocap-crypt --version
+nocap-crypt 0.0.6 (xts: aws-lc)
+```
+
+A `-fips` asset is a build that uses a FIPS module, not a FIPS validation of nocap-crypt: see [what the FIPS build is, and is not](#choosing-the-aes-xts-implementation).
 
 Or with Cargo:
 
@@ -63,11 +74,58 @@ cd nocap-crypt
 cargo build --release
 ```
 
-AES-XTS runs on this project's own batched implementation, which hands a whole sector's 32 blocks to the CPU at once (about four times the single-core speed of the block-at-a-time `xts-mode` crate that releases up to 0.0.5 used). The old one is still there as a build option, with identical output:
+### Choosing the AES-XTS implementation
+
+Four are available at build time. All produce the same bytes; `nocap-crypt --version` says which one a binary has.
+
+| Build | Implementation | One core | Notes |
+|---|---|---|---|
+| default | This project's batched Rust | about 2.0 GB/s | Pure Rust, no `unsafe`, builds anywhere. What a plain `cargo build` and the ARMv7 release binary use. |
+| `--features aws-lc` | [AWS-LC](https://github.com/aws/aws-lc) assembly, for AES-256 keys | about 2.7 GB/s | Needs a C compiler; adds a C library and one small `unsafe` module; binary grows from 1.8 to 4.2 MB. Other key sizes use the Rust code. |
+| `--features aws-lc-fips` | The AWS-LC **FIPS module** (3.x), for AES-256 keys | about 2.3 GB/s | Also needs CMake, Go and Perl. An optimized build fails with GCC 15 or newer: use `CC=clang CXX=clang++`. Runs the module's self-tests at start and operates in FIPS mode. |
+| `--features legacy-xts-mode` | The `xts-mode` crate, as in 0.0.5 and earlier | about 0.5 GB/s | Kept as an independent reference and fallback. |
 
 ```bash
-cargo build --release --features legacy-xts-mode
+cargo build --release                             # batched Rust
+cargo build --release --features aws-lc           # AWS-LC
+cargo build --release --features aws-lc-fips      # AWS-LC FIPS module
+cargo build --release --features legacy-xts-mode  # xts-mode crate
 ```
+
+Figures are end-to-end throughput of `nocap-crypt bench` with one worker on an 11th-gen Core i5. From about four workers up, all of them are limited by disk and memory, not by the cipher, so the choice matters mostly on small core counts and CPU-limited containers.
+
+Where the two AWS-LC builds work. CI builds each cell and, except for ARMv7, runs an encrypt/decrypt round trip with the result (`.github/workflows/backends.yml`):
+
+| Target | `aws-lc` | `aws-lc-fips` | How it is built |
+|---|---|---|---|
+| Linux x86_64 (glibc) | ✅ | ✅ | Native. FIPS needs clang when the system GCC is 15 or newer. |
+| Linux x86_64 static (musl) | ✅ | ✅ | In an Alpine container with clang. Fully static, FIPS mode on. |
+| Linux arm64 (glibc) | ✅ | ✅ | Native on an arm64 host, with GCC 13. |
+| Linux arm64 static (musl) | ✅ | ✅ | In an Alpine container with clang. |
+| Linux ARMv7 | ✅ build only | ❌ | Cross-compiled; needs `bindgen`. The FIPS module's build does not support 32-bit targets. |
+| macOS arm64 | ✅ | not verified | The FIPS job has not yet obtained a hosted macOS runner. |
+| Windows x86_64 | ✅ | ✅ | Native (MSVC). With FIPS the module is a separate DLL, `aws_lc_fips_*_crypto.dll`, which must sit beside the executable or on `PATH`. |
+
+The release binaries use `aws-lc` and, for the `-fips` assets, `aws-lc-fips` (ARMv7: the default); see [Installation](#-installation).
+
+**What the FIPS build is, and is not.** With `aws-lc-fips`, every AES-256-XTS operation is performed by the AWS-LC FIPS module, and each run logs the module's own version and mode:
+
+```
+[INFO ] AES-XTS provider: AWS-LC FIPS 3.6.0 (FIPS mode: on)
+```
+
+That is evidence of *which module did the cryptography*. It is not a certificate for `nocap-crypt`:
+
+* A FIPS 140-3 validation covers a specific module version, built a specific way, on specific operating environments. Compare the version in that log line and your platform against the module's entry and security policy at [NIST CMVP](https://csrc.nist.gov/projects/cryptographic-module-validation-program) before making a compliance claim. We have not done that mapping for you.
+* Only AES-256-XTS goes through the module, so a FIPS build does not encrypt anything else. `image encrypt` with AES-128-XTS or CBC-ESSIV fails with exit code 8 (`NC-008`) before any output is written, and tells you to use AES-256-XTS (the default). `image decrypt` of those modes still works, so existing images stay readable, but it runs in Rust code outside the module and prints a warning saying so:
+
+  ```
+  [WARN ] decrypting outside the FIPS module: aes-xts-plain64 with a 128-bit AES key is not provided by the FIPS module. This run is not FIPS-approved processing. For new images use AES-256-XTS: ...
+  ```
+
+  The `FIPS mode: on` line is printed only for a run the module actually performed.
+* Key generation uses the operating system's random generator, and the entropy check runs in Rust code; neither is inside the module.
+* The governance banner still says "self-assessed, not lab validated", because that remains true of the tool as a whole.
 
 ## 🛠️ Usage
 

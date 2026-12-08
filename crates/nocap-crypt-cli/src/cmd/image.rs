@@ -316,6 +316,76 @@ fn build_engine(
     })
 }
 
+/// What a FIPS build does about work that would happen outside the FIPS
+/// module (anything but AES-256-XTS with distinct key halves, or a
+/// module whose self-tests did not leave it in FIPS mode):
+///
+/// - encrypting is refused, so a `-fips` binary never produces
+///   ciphertext the module did not make;
+/// - decrypting goes ahead with a warning, so existing images stay
+///   readable.
+///
+/// When the module does the work, says which one, with the version
+/// string an auditor would match against a certificate (a plain message
+/// so it also shows in --governance).
+#[cfg(feature = "aws-lc-fips")]
+fn fips_gate(
+    engine: &SectorEngine,
+    spec: &CipherSpec,
+    encrypting: bool,
+    reporter: &dyn Reporter,
+) -> Result<(), ExitCode> {
+    use nocap_crypt_core::xts_awslc::{fips_mode, library_version};
+
+    if engine.uses_aws_lc() && fips_mode() {
+        reporter.report(Event::Message {
+            text: format!("AES-XTS provider: {} (FIPS mode: on)", library_version()),
+        });
+        return Ok(());
+    }
+
+    let why = if !fips_mode() {
+        format!("{} is not in FIPS mode", library_version())
+    } else if spec.as_str() == "aes-xts-plain64" && spec.aes_bits.bits() == 256 {
+        "the two halves of this XTS key are equal, which the FIPS module rejects".to_string()
+    } else {
+        format!(
+            "{} with a {}-bit AES key is not provided by the FIPS module",
+            spec.as_str(),
+            spec.aes_bits.bits()
+        )
+    };
+    const ADVICE: &str =
+        "AES-256-XTS: --cipher aes-xts-plain64 --key-size 256 (both are the defaults)";
+
+    if encrypting {
+        reporter.report(Event::Error {
+            text: format!(
+                "this is a FIPS build and refuses to encrypt outside the FIPS module: {why}. \
+                 Use {ADVICE}. A non-FIPS build of nocap-crypt accepts this mode."
+            ),
+        });
+        return Err(ExitCode::UnsupportedCipher);
+    }
+    reporter.report(Event::Warning {
+        text: format!(
+            "decrypting outside the FIPS module: {why}. This run is not FIPS-approved \
+             processing. For new images use {ADVICE}."
+        ),
+    });
+    Ok(())
+}
+
+#[cfg(not(feature = "aws-lc-fips"))]
+fn fips_gate(
+    _engine: &SectorEngine,
+    _spec: &CipherSpec,
+    _encrypting: bool,
+    _reporter: &dyn Reporter,
+) -> Result<(), ExitCode> {
+    Ok(())
+}
+
 fn stat_input_len(path: &Path, reporter: &dyn Reporter) -> Result<u64, ExitCode> {
     std::fs::metadata(path).map(|m| m.len()).map_err(|e| {
         reporter.report(Event::Error {
@@ -591,6 +661,7 @@ fn run_encrypt_impl(
     });
 
     let engine = build_engine(spec, &key, reporter)?;
+    fips_gate(&engine, &spec, true, reporter)?;
     let input_len = stat_input_len(&args.input, reporter)?;
 
     let output_size = aligned_output_size(
@@ -758,6 +829,7 @@ fn run_decrypt_impl(
     narrate_cipher_intro(reporter, &spec);
 
     let engine = build_engine(spec, &key, reporter)?;
+    fips_gate(&engine, &spec, false, reporter)?;
     let input_len = stat_input_len(&args.input, reporter)?;
 
     let (sys_info, concurrency) = resolve_and_report_concurrency(
@@ -1091,6 +1163,66 @@ mod tests {
             pin_to_submission_thread: true,
             dry_run_cryptsetup_compat: false,
             no_entropy_check: false,
+        }
+    }
+
+    /// FIPS build only: what happens to each mode the module does not
+    /// provide. Encrypting is refused, decrypting warns and goes on.
+    #[cfg(feature = "aws-lc-fips")]
+    #[test]
+    fn a_fips_build_only_encrypts_inside_the_module_and_warns_on_decrypt() {
+        use nocap_crypt_core::{AesKeyBits, CipherMode};
+
+        fn key(len: usize) -> Vec<u8> {
+            (0..len as u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+                .collect()
+        }
+        fn gate(spec: CipherSpec, encrypting: bool) -> (Result<(), ExitCode>, Vec<Event>) {
+            let engine = SectorEngine::new(spec, &key(spec.required_key_bytes())).unwrap();
+            let rec = Recorder(std::sync::Mutex::new(Vec::new()));
+            let result = fips_gate(&engine, &spec, encrypting, &rec);
+            (result, rec.0.into_inner().unwrap())
+        }
+        let spec = |mode, aes_bits| CipherSpec { mode, aes_bits };
+
+        // AES-256-XTS: inside the module, both directions, and it says so.
+        for encrypting in [true, false] {
+            let (result, events) = gate(
+                spec(CipherMode::XtsPlain64, AesKeyBits::Bits256),
+                encrypting,
+            );
+            assert_eq!(result, Ok(()));
+            assert!(events
+                .iter()
+                .any(|e| matches!(e, Event::Message { text } if text.contains("FIPS mode: on"))));
+            assert!(!events.iter().any(|e| matches!(e, Event::Warning { .. })));
+        }
+
+        for outside in [
+            spec(CipherMode::XtsPlain64, AesKeyBits::Bits128),
+            spec(CipherMode::CbcEssivSha256, AesKeyBits::Bits256),
+        ] {
+            // Encrypt: refused with the cipher exit code, and never
+            // claims FIPS mode.
+            let (result, events) = gate(outside, true);
+            assert_eq!(result, Err(ExitCode::UnsupportedCipher));
+            assert!(events.iter().any(
+                |e| matches!(e, Event::Error { text } if text.contains("refuses to encrypt") && text.contains("AES-256-XTS"))
+            ));
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e, Event::Message { text } if text.contains("FIPS mode"))));
+
+            // Decrypt: allowed, with a warning that recommends AES-256-XTS.
+            let (result, events) = gate(outside, false);
+            assert_eq!(result, Ok(()));
+            assert!(events.iter().any(
+                |e| matches!(e, Event::Warning { text } if text.contains("not FIPS-approved") && text.contains("AES-256-XTS"))
+            ));
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e, Event::Message { text } if text.contains("FIPS mode"))));
         }
     }
 

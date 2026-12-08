@@ -1,0 +1,223 @@
+name: AWS-LC backends
+
+# Builds the two AWS-LC AES-XTS backends for every release target, and
+# runs the binary wherever the runner can execute it. The release
+# binaries use the pure-Rust default; this is what tells us which
+# platforms could ship an AWS-LC or FIPS build, and keeps that true.
+#
+# Heavier than CI (the FIPS module takes minutes per target), so it only
+# runs when something that affects these builds changes, weekly, or on
+# demand.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/nocap-crypt-core/**"
+      - "crates/nocap-crypt-cli/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Cross.toml"
+      - ".github/workflows/backends.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/nocap-crypt-core/**"
+      - "crates/nocap-crypt-cli/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Cross.toml"
+      - ".github/workflows/backends.yml"
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.feature }} / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    # Hosted macOS arm64 runners are often unavailable ("job was not
+    # acquired by Runner"); as in ci.yml, that must not fail the run.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [aws-lc, aws-lc-fips]
+        target:
+          - x86_64-unknown-linux-gnu
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-gnu
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-gnueabihf
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-msvc
+        # The FIPS module's build rewrites the compiler's assembly
+        # ("delocation"), which exists for 64-bit x86 and ARM only.
+        exclude:
+          - feature: aws-lc-fips
+            target: armv7-unknown-linux-gnueabihf
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            how: native
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            how: native
+          # musl: built inside Alpine, where musl is the native C
+          # library and the toolchain is complete (Ubuntu's musl-tools
+          # has no C++ compiler and no kernel headers, both of which the
+          # FIPS module needs). The result is static and runs on the
+          # host afterwards.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            how: alpine
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            how: alpine
+          # 32-bit ARM: cross-compiled with the distribution's toolchain.
+          # aws-lc-sys ships no bindings for it, so bindgen generates them.
+          - target: armv7-unknown-linux-gnueabihf
+            os: ubuntu-latest
+            how: armv7
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            how: native
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            how: native
+    env:
+      FEATURE: ${{ matrix.feature }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        if: matrix.how != 'alpine'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.how != 'alpine'
+        with:
+          key: ${{ matrix.feature }}-${{ matrix.target }}
+
+      # The FIPS module's build runs Go programs. The Linux and Windows
+      # runner images carry Go; the macOS image does not.
+      - name: Install Go (macOS, FIPS)
+        if: runner.os == 'macOS' && matrix.feature == 'aws-lc-fips'
+        run: brew install go
+
+      # An optimized FIPS build with GCC 15 or newer fails in the
+      # delocation step; clang does not. Only switch where that applies:
+      # with an older GCC the module builds as it is, and on the ARM
+      # runner forcing clang breaks the module's own assembler setup.
+      - name: Use clang for the FIPS module if GCC is 15 or newer
+        if: matrix.how == 'native' && runner.os == 'Linux' && matrix.feature == 'aws-lc-fips'
+        run: |
+          gcc_major=$(cc -dumpversion | cut -d. -f1)
+          echo "system cc is GCC $gcc_major"
+          if [ "$gcc_major" -ge 15 ]; then
+            echo "CC=clang" >> "$GITHUB_ENV"
+            echo "CXX=clang++" >> "$GITHUB_ENV"
+          fi
+
+      - name: ARMv7 cross toolchain and bindgen
+        if: matrix.how == 'armv7'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross libclang-dev
+          {
+            echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc"
+            echo "CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc"
+            echo "CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_gnueabihf=--sysroot=/usr/arm-linux-gnueabihf -I/usr/arm-linux-gnueabihf/include"
+          } >> "$GITHUB_ENV"
+
+      - name: Install bindgen
+        if: matrix.how == 'armv7'
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: bindgen-cli
+
+      - name: Toolchain
+        if: matrix.how != 'alpine'
+        shell: bash
+        run: |
+          (${CC:-cc} --version || true) 2>&1 | head -n 1
+          (cmake --version || true) 2>&1 | head -n 1
+          (go version || true) 2>&1 | head -n 1
+
+      - name: Build
+        if: matrix.how != 'alpine'
+        shell: bash
+        run: cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
+
+      - name: Build in Alpine
+        if: matrix.how == 'alpine'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e FEATURE -e TARGET \
+            -e CC=clang -e CXX=clang++ \
+            rust:alpine sh -euc '
+              apk add --no-cache build-base clang clang-dev cmake go perl linux-headers >/dev/null
+              clang --version | head -n 1; cmake --version | head -n 1; go version; rustc -vV | grep host
+              cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
+            '
+          sudo chown -R "$(id -u):$(id -g)" target
+
+      # 32-bit ARM binaries run here under user-mode emulation.
+      - name: ARMv7 emulator
+        if: matrix.how == 'armv7'
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-user
+          echo "RUNNER_PREFIX=qemu-arm -L /usr/arm-linux-gnueabihf" >> "$GITHUB_ENV"
+
+      - name: Run
+        shell: bash
+        run: |
+          real="target/$TARGET/release/nocap-crypt"
+          [ -f "$real.exe" ] && real="$real.exe"
+          bin() { ${RUNNER_PREFIX:-} "$real" "$@"; }
+          # On Windows the FIPS module is a DLL next to the build output,
+          # not part of the executable: it has to be found at run time
+          # (and would have to ship beside the binary).
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            dll=$(find target -name "*crypto*.dll" | head -n 1 || true)
+            if [ -n "$dll" ]; then
+              echo "module DLL: $dll"
+              PATH="$(cd "$(dirname "$dll")" && pwd):$PATH"
+            fi
+          fi
+          # Same on macOS: the FIPS module is a dylib.
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            dylib=$(find target -name "*crypto*.dylib" | head -n 1 || true)
+            if [ -n "$dylib" ]; then
+              echo "module dylib: $dylib"
+              export DYLD_LIBRARY_PATH="$(cd "$(dirname "$dylib")" && pwd)"
+            fi
+          fi
+          file "$real" || true
+          bin --version
+          bin --version | grep -F "(xts: $FEATURE)"
+          work=$(mktemp -d)
+          head -c 20000001 /dev/urandom > "$work/in"
+          bin -q keygen --output "$work/key"
+          bin --ci --no-color image encrypt --input "$work/in" --output "$work/enc" --key-file "$work/key" | tee "$work/log"
+          bin --ci --no-color image decrypt --input "$work/enc" --output "$work/out" --key-file "$work/key" --plaintext-len 20000001
+          cmp "$work/in" "$work/out"
+          if [ "$FEATURE" = "aws-lc-fips" ]; then
+            grep -F 'FIPS mode: on' "$work/log"
+            # A FIPS build must refuse to encrypt what the module does
+            # not provide (exit 8, no output file) ...
+            bin -q keygen --key-size 128 --output "$work/key128"
+            rc=0
+            bin --ci --no-color image encrypt --input "$work/in" --output "$work/enc128" --key-file "$work/key128" --key-size 128 || rc=$?
+            [ "$rc" -eq 8 ] || { echo "::error::FIPS build encrypted AES-128-XTS (exit $rc)"; exit 1; }
+            [ ! -e "$work/enc128" ]
+          fi
