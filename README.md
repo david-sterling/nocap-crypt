@@ -42,14 +42,25 @@ The kernel elites have been lying to you. They want you to believe you need `--p
 
 Prebuilt binaries are attached to every [release](https://github.com/david-sterling/nocap-crypt/releases):
 
-| Asset | For |
-|---|---|
-| `nocap-crypt-linux-x86_64-static`, `nocap-crypt-linux-arm64-static` | Any Linux of that architecture. Statically linked (musl), no dependency on the system C library: Alpine, minimal containers, older distributions, CI images. **Start here if unsure.** |
-| `nocap-crypt-linux-x86_64`, `-arm64`, `-armv7` | Linked against glibc, for distributions at least as new as the build runner |
-| `nocap-crypt-macos-arm64` | Apple Silicon |
-| `nocap-crypt-windows-x86_64` | Windows |
+| Asset | For | AES-XTS backend |
+|---|---|---|
+| `nocap-crypt-linux-x86_64-static`, `nocap-crypt-linux-arm64-static` | Any Linux of that architecture. Statically linked (musl), no dependency on the system C library: Alpine, minimal containers, older distributions, CI images. **Start here if unsure.** | AWS-LC |
+| `nocap-crypt-linux-x86_64`, `nocap-crypt-linux-arm64` | Linked against glibc, for distributions at least as new as the build runner (Ubuntu 24.04) | AWS-LC |
+| `nocap-crypt-macos-arm64` | Apple Silicon | AWS-LC |
+| `nocap-crypt-windows-x86_64` | Windows | AWS-LC |
+| the six above with `-fips` appended | Same platforms, AES-256-XTS done inside the AWS-LC FIPS module. On Windows the module is a DLL shipped in the same archive; keep it beside the executable. | AWS-LC FIPS module |
+| `nocap-crypt-linux-armv7` | 32-bit ARM, glibc | **batched Rust** (a different backend) |
 
-The static builds appear from 0.0.6 on. They produce the same bytes and run at the same speed as the glibc ones.
+From 0.0.6 on, the release binaries use AWS-LC for AES-256-XTS, and each has a `-fips` twin. The ARMv7 binary is the exception: it uses this project's own Rust implementation, because the FIPS module does not exist for 32-bit ARM and the ARMv7 AWS-LC build is not run-tested in CI. There is no ARMv7 `-fips` asset.
+
+All of them produce the same bytes. Every archive has a `BUILD-INFO.txt` naming its backend, and the binary says so itself:
+
+```console
+$ nocap-crypt --version
+nocap-crypt 0.0.6 (xts: aws-lc)
+```
+
+A `-fips` asset is a build that uses a FIPS module, not a FIPS validation of nocap-crypt: see [what the FIPS build is, and is not](#choosing-the-aes-xts-implementation).
 
 Or with Cargo:
 
@@ -69,7 +80,7 @@ Four are available at build time. All produce the same bytes; `nocap-crypt --ver
 
 | Build | Implementation | One core | Notes |
 |---|---|---|---|
-| default | This project's batched Rust | about 2.0 GB/s | Pure Rust, no `unsafe`, builds anywhere. What the release binaries use. |
+| default | This project's batched Rust | about 2.0 GB/s | Pure Rust, no `unsafe`, builds anywhere. What a plain `cargo build` and the ARMv7 release binary use. |
 | `--features aws-lc` | [AWS-LC](https://github.com/aws/aws-lc) assembly, for AES-256 keys | about 2.7 GB/s | Needs a C compiler; adds a C library and one small `unsafe` module; binary grows from 1.8 to 4.2 MB. Other key sizes use the Rust code. |
 | `--features aws-lc-fips` | The AWS-LC **FIPS module** (3.x), for AES-256 keys | about 2.3 GB/s | Also needs CMake, Go and Perl. An optimized build fails with GCC 15 or newer: use `CC=clang CXX=clang++`. Runs the module's self-tests at start and operates in FIPS mode. |
 | `--features legacy-xts-mode` | The `xts-mode` crate, as in 0.0.5 and earlier | about 0.5 GB/s | Kept as an independent reference and fallback. |
@@ -95,7 +106,7 @@ Where the two AWS-LC builds work. CI builds each cell and, except for ARMv7, run
 | macOS arm64 | ✅ | not verified | The FIPS job has not yet obtained a hosted macOS runner. |
 | Windows x86_64 | ✅ | ✅ | Native (MSVC). With FIPS the module is a separate DLL, `aws_lc_fips_*_crypto.dll`, which must sit beside the executable or on `PATH`. |
 
-The release binaries use the default pure-Rust build; these are for building your own.
+The release binaries use `aws-lc` and, for the `-fips` assets, `aws-lc-fips` (ARMv7: the default); see [Installation](#-installation).
 
 **What the FIPS build is, and is not.** With `aws-lc-fips`, every AES-256-XTS operation is performed by the AWS-LC FIPS module, and each run logs the module's own version and mode:
 
