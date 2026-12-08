@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.5"
 edition = "2021"
 # Custom permissive-with-a-named-carve-out license, not standard MIT
 # (see /LICENSE) — `license-file`, not the `license` SPDX-identifier
