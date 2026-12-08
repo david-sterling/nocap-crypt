@@ -21,7 +21,9 @@ pub struct BenchArgs {
     /// Comma-separated worker counts to sweep, e.g. "1,2,4,8".
     #[arg(long, default_value = "1,2,4")]
     pub workers: String,
-    #[arg(long, default_value_t = 8)]
+    /// Dispatch chunk size in 512-byte sectors. The default matches
+    /// what `image encrypt`/`decrypt` use.
+    #[arg(long, default_value_t = 256)]
     pub chunk_sectors: u64,
     #[arg(long, default_value_t = 42)]
     pub seed: u64,

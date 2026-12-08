@@ -41,13 +41,15 @@ pub enum Concurrency {
     Fixed(usize),
 }
 
-/// Default small-file bypass threshold: below this, thread-pool
-/// spin-up cost plausibly outweighs the parallelism benefit for the
-/// image sizes actually in scope for this tool (~150MB) once hardware
-/// AES is engaged — confirm with `bench` rather than trusting the
-/// assumption, but default to the conservative bypass until proven
-/// otherwise.
-pub const DEFAULT_SMALL_FILE_THRESHOLD_BYTES: u64 = 256 * 1024 * 1024;
+/// Default small-file bypass threshold: below this, handing a few
+/// chunks to the pool isn't worth it. Deliberately far below the
+/// image sizes this tool exists for (~150MB): the earlier 256 MiB
+/// default put exactly those images on the synchronous path, where a
+/// 150 MB encrypt measured ~5.3s against ~2.1s on the pool. The pool
+/// itself is already built at startup (see `nocap-crypt-cli::run`),
+/// so there is no spin-up cost left to avoid above a handful of
+/// chunks.
+pub const DEFAULT_SMALL_FILE_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Resolve which concurrency mode applies. `path` is accepted for
 /// signature symmetry with the rest of this crate's disk-aware
@@ -125,6 +127,18 @@ mod tests {
             Some(6),
         );
         assert_eq!(mode, Concurrency::Fixed(6));
+    }
+
+    #[test]
+    fn a_typical_150mb_image_is_not_bypassed_by_default() {
+        let mode = resolve(
+            150 * 1024 * 1024,
+            &dummy_path(),
+            DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
+            false,
+            None,
+        );
+        assert_eq!(mode, Concurrency::GlobalPool);
     }
 
     #[test]

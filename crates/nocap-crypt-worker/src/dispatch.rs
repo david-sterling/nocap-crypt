@@ -334,6 +334,61 @@ mod tests {
         }
     }
 
+    /// Chunk size is a throughput knob only: the same plaintext must
+    /// encrypt to the same bytes whatever size it is dispatched in.
+    #[test]
+    fn ciphertext_is_identical_across_chunk_sizes() {
+        use nocap_crypt_core::CipherSpec;
+
+        let key: Vec<u8> = (0..64).map(|i| i as u8).collect();
+        let engine =
+            SectorEngine::new(CipherSpec::parse("aes-xts-plain64").unwrap(), &key).unwrap();
+        let plaintext: Vec<u8> = (0..(SECTOR_SIZE * 700 + 129) as u32)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let data_len = plaintext.len() as u64;
+        let sector_rounded_len = data_len.div_ceil(SECTOR_SIZE as u64) * SECTOR_SIZE as u64;
+
+        let mut reference: Option<Vec<u8>> = None;
+        for chunk_sectors in [1, 8, 256, 2048] {
+            let dir = std::env::temp_dir().join(format!(
+                "nocap-crypt-worker-chunk-test-{}-{chunk_sectors}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let in_path = dir.join("plain.bin");
+            let enc_path = dir.join("enc.bin");
+            std::fs::write(&in_path, &plaintext).unwrap();
+
+            let ranges = chunk_ranges(data_len, chunk_sectors);
+            let input = SectorFile::open_read(&in_path).unwrap();
+            let output =
+                nocap_crypt_blockio::create_sparse_output(&enc_path, sector_rounded_len).unwrap();
+            process_ranges(
+                &input,
+                &output,
+                &engine,
+                &ranges,
+                data_len,
+                Concurrency::Fixed(4),
+                true,
+                None,
+            )
+            .unwrap();
+            drop(output);
+
+            let ciphertext = std::fs::read(&enc_path).unwrap();
+            std::fs::remove_dir_all(&dir).ok();
+            match &reference {
+                None => reference = Some(ciphertext),
+                Some(reference) => assert_eq!(
+                    reference, &ciphertext,
+                    "ciphertext changed at chunk_sectors={chunk_sectors}"
+                ),
+            }
+        }
+    }
+
     #[test]
     fn progress_counter_reaches_full_sector_rounded_length() {
         use nocap_crypt_core::CipherSpec;

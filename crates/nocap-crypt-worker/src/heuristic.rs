@@ -17,10 +17,18 @@ use crate::diskinfo::{disk_type_for_path, DiskType};
 /// I/O/chunk-dispatch size in bytes — a throughput choice, deliberately
 /// a separate constant from the 512-byte `plain64` IV sector size
 /// (`nocap_crypt_core::SECTOR_SIZE`) even though both are powers of two.
-/// Never derive one from the other. Settled, no further tuning needed
-/// on this axis. Private: callers only ever need the derived
-/// `DispatchInfo::chunk_sectors`, never this raw byte count.
-const CHUNK_DISPATCH_BYTES: usize = 4096;
+/// Never derive one from the other. Private: callers only ever need
+/// the derived `DispatchInfo::chunk_sectors`, never this raw byte count.
+///
+/// Each chunk costs one buffer allocation, one read and one write, so
+/// a small chunk is paid for in syscalls rather than in AES. Measured
+/// with `bench` on NVMe with O_DIRECT active, 256 MiB, 12 workers:
+/// 4 KiB chunks gave ~305 MB/s, 128 KiB ~500 MB/s, 1 MiB ~335 MB/s;
+/// on tmpfs the size made no measurable difference. 128 KiB is also a
+/// multiple of the 4096-byte O_DIRECT alignment, so only an image's
+/// final short range ever takes `SectorFile::write_at`'s unaligned
+/// path. Re-run `bench --chunk-sectors` before changing it.
+const CHUNK_DISPATCH_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchInfo {
@@ -65,9 +73,11 @@ mod tests {
     }
 
     #[test]
-    fn chunk_sectors_matches_fixed_4096_byte_dispatch() {
+    fn chunk_sectors_matches_fixed_128k_dispatch() {
         let info = compute(&dummy_path());
-        assert_eq!(info.chunk_sectors, 8); // 4096 / 512
+        assert_eq!(info.chunk_sectors, 256); // 128 KiB / 512
+                                             // O_DIRECT writes need a 4096-byte-multiple length.
+        assert_eq!(CHUNK_DISPATCH_BYTES % 4096, 0);
     }
 
     #[test]
