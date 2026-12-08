@@ -54,30 +54,40 @@ jobs:
           - armv7-unknown-linux-gnueabihf
           - aarch64-apple-darwin
           - x86_64-pc-windows-msvc
+        # The FIPS module's build rewrites the compiler's assembly
+        # ("delocation"), which exists for 64-bit x86 and ARM only.
+        exclude:
+          - feature: aws-lc-fips
+            target: armv7-unknown-linux-gnueabihf
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-            run: true
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-            run: true
-            musl: true
+            how: native
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
-            run: true
+            how: native
+          # musl: built inside Alpine, where musl is the native C
+          # library and the toolchain is complete (Ubuntu's musl-tools
+          # has no C++ compiler and no kernel headers, both of which the
+          # FIPS module needs). The result is static and runs on the
+          # host afterwards.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            how: alpine
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-            run: true
-            musl: true
+            how: alpine
+          # 32-bit ARM: cross-compiled with the distribution's toolchain.
+          # aws-lc-sys ships no bindings for it, so bindgen generates them.
           - target: armv7-unknown-linux-gnueabihf
             os: ubuntu-latest
-            cross: true
+            how: armv7
           - target: aarch64-apple-darwin
             os: macos-latest
-            run: true
+            how: native
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            run: true
+            how: native
     env:
       FEATURE: ${{ matrix.feature }}
       TARGET: ${{ matrix.target }}
@@ -85,49 +95,84 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
+        if: matrix.how != 'alpine'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.how != 'alpine'
         with:
           key: ${{ matrix.feature }}-${{ matrix.target }}
 
-      - name: musl C toolchain
-        if: matrix.musl
+      # An optimized FIPS build with GCC 15 or newer fails in the
+      # delocation step; clang does not.
+      - name: Use clang for the FIPS module
+        if: matrix.how == 'native' && runner.os == 'Linux' && matrix.feature == 'aws-lc-fips'
+        run: |
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+
+      - name: ARMv7 cross toolchain and bindgen
+        if: matrix.how == 'armv7'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross libclang-dev
+          {
+            echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc"
+            echo "CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc"
+            echo "CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_gnueabihf=--sysroot=/usr/arm-linux-gnueabihf -I/usr/arm-linux-gnueabihf/include"
+          } >> "$GITHUB_ENV"
 
-      - name: Install cross
-        if: matrix.cross
+      - name: Install bindgen
+        if: matrix.how == 'armv7'
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cross
+          tool: bindgen-cli
 
       - name: Toolchain
+        if: matrix.how != 'alpine'
         shell: bash
         run: |
-          (cc --version || true) 2>&1 | head -n 1
-          (clang --version || true) 2>&1 | head -n 1
+          (${CC:-cc} --version || true) 2>&1 | head -n 1
           (cmake --version || true) 2>&1 | head -n 1
           (go version || true) 2>&1 | head -n 1
 
       - name: Build
+        if: matrix.how != 'alpine'
         shell: bash
+        run: cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
+
+      - name: Build in Alpine
+        if: matrix.how == 'alpine'
         run: |
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
-          else
-            cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
-          fi
+          docker run --rm -v "$PWD:/src" -w /src -e FEATURE -e TARGET \
+            -e CC=clang -e CXX=clang++ \
+            rust:alpine sh -euc '
+              apk add --no-cache build-base clang clang-dev cmake go perl linux-headers >/dev/null
+              clang --version | head -n 1; cmake --version | head -n 1; go version; rustc -vV | grep host
+              cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
+            '
+          sudo chown -R "$(id -u):$(id -g)" target
 
       - name: Run
-        if: matrix.run
+        if: matrix.how != 'armv7'
         shell: bash
         run: |
           bin="target/$TARGET/release/nocap-crypt"
           [ -f "$bin.exe" ] && bin="$bin.exe"
+          # On Windows the FIPS module is a DLL next to the build output,
+          # not part of the executable: it has to be found at run time
+          # (and would have to ship beside the binary).
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            dll=$(find target -name "*crypto*.dll" | head -n 1 || true)
+            if [ -n "$dll" ]; then
+              echo "module DLL: $dll"
+              PATH="$(cd "$(dirname "$dll")" && pwd):$PATH"
+            fi
+          fi
+          file "$bin" || true
           "$bin" --version
           "$bin" --version | grep -F "(xts: $FEATURE)"
           work=$(mktemp -d)
