@@ -189,6 +189,13 @@ pub struct EncryptArgs {
     /// actual ciphertext mismatch fails the run.
     #[arg(long, default_value_t = false)]
     pub dry_run_cryptsetup_compat: bool,
+    /// Skip the statistical pass over the finished ciphertext. It
+    /// re-reads the whole output, which for a large image takes about
+    /// as long as encrypting it, and it is a sanity check (does the
+    /// output look random?), not a security property: a correct
+    /// cipher passes it with any key.
+    #[arg(long, default_value_t = false)]
+    pub no_entropy_check: bool,
 }
 
 #[derive(Args, Debug)]
@@ -385,6 +392,95 @@ fn open_input_file(path: &Path, reporter: &dyn Reporter) -> Result<SectorFile, E
     })
 }
 
+/// Where an operation writes while it runs. The output only appears
+/// under its real name once the run has fully succeeded: it is written
+/// to a sibling `<name>.nocap-partial`, flushed, and renamed into
+/// place. A run that fails, or is killed, never leaves a file with the
+/// final name that a later pipeline step could mistake for a complete
+/// image — and an existing output is left untouched until the new one
+/// is ready.
+///
+/// Anything that is not a plain file (a block device, a FIFO, a
+/// symlink) is written in place: renaming over it would replace the
+/// device node or the link itself.
+struct StagedOutput {
+    final_path: PathBuf,
+    work_path: PathBuf,
+    committed: bool,
+}
+
+impl StagedOutput {
+    fn new(final_path: &Path) -> Self {
+        let in_place = std::fs::symlink_metadata(final_path)
+            .map(|m| !m.file_type().is_file())
+            .unwrap_or(false);
+        let work_path = if in_place {
+            final_path.to_path_buf()
+        } else {
+            let mut name = final_path
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
+            name.push(".nocap-partial");
+            final_path.with_file_name(name)
+        };
+        Self {
+            final_path: final_path.to_path_buf(),
+            work_path,
+            committed: false,
+        }
+    }
+
+    fn work_path(&self) -> &Path {
+        &self.work_path
+    }
+
+    fn staged(&self) -> bool {
+        self.work_path != self.final_path
+    }
+
+    /// Flush `file`, close it, and give the output its real name.
+    /// Takes the handle by value because Windows will not rename a
+    /// file that is still open.
+    fn commit(mut self, file: SectorFile, reporter: &dyn Reporter) -> Result<(), ExitCode> {
+        let result = file.sync_all().and_then(|()| {
+            drop(file);
+            if self.staged() {
+                std::fs::rename(&self.work_path, &self.final_path)
+            } else {
+                Ok(())
+            }
+        });
+        match result {
+            Ok(()) => {
+                self.committed = true;
+                Ok(())
+            }
+            Err(e) => {
+                reporter.report(Event::Error {
+                    text: format!("finalizing {}: {e}", self.final_path.display()),
+                });
+                Err(ExitCode::Io)
+            }
+        }
+    }
+}
+
+impl Drop for StagedOutput {
+    fn drop(&mut self) {
+        if !self.committed && self.staged() {
+            let _ = std::fs::remove_file(&self.work_path);
+        }
+    }
+}
+
+/// Below this, ciphertext of a reasonable size does not look random.
+/// Real AES output over 64 KiB or more measures above 7.99.
+const ENTROPY_WARN_BITS_PER_BYTE: f64 = 7.9;
+/// Shannon entropy of a short sample is biased low, so small outputs
+/// are measured and reported but never warned about.
+const ENTROPY_WARN_MIN_BYTES: u64 = 64 * 1024;
+
 fn open_output_file(
     path: &Path,
     size: u64,
@@ -533,7 +629,10 @@ fn run_encrypt_impl(
     );
 
     let input_file = open_input_file(&args.input, reporter)?;
-    let output_file = open_output_file(&args.output, output_size, reporter)?;
+    // Declared before the file handle so that, on an early return, the
+    // handle is closed first and the partial file can then be removed.
+    let staged = StagedOutput::new(&args.output);
+    let output_file = open_output_file(staged.work_path(), output_size, reporter)?;
 
     narrate_sample_iv_if_applicable(reporter, input_len);
 
@@ -571,26 +670,44 @@ fn run_encrypt_impl(
         no_color,
     )?;
 
-    if input_len > 0 {
+    if args.no_entropy_check {
+        reporter.report(Event::Message {
+            text: "entropy check: skipped (--no-entropy-check)".to_string(),
+        });
+    } else if input_len > 0 {
         // Streamed in fixed windows over the real-data prefix
         // (`input_len`, not the alignment padding): reading the whole
         // ciphertext into memory here scaled RAM with image size, which
         // is what gets a CI pod with a memory limit OOM-killed.
-        let scored = std::fs::File::open(&args.output).and_then(|f| {
+        let scored = std::fs::File::open(staged.work_path()).and_then(|f| {
             use std::io::Read;
             nocap_crypt_entropy::analyze_stream(f.take(input_len), ENTROPY_WINDOW_BYTES)
         });
-        if let Ok(report) = scored {
-            let bits_per_byte = report.overall_shannon_bits_per_byte;
-            reporter.report(Event::EntropyScore {
-                bits_per_byte,
-                chi_square_uniform_95: report.is_uniform(1.645),
-            });
-            if reporter.narrates() {
-                reporter.report(Event::Narration {
-                    text: nocap_crypt_ui::explain_entropy_result_ciphertext(bits_per_byte),
+        match scored {
+            Ok(report) => {
+                let bits_per_byte = report.overall_shannon_bits_per_byte;
+                reporter.report(Event::EntropyScore {
+                    bits_per_byte,
+                    chi_square_uniform_95: report.is_uniform(1.645),
                 });
+                if input_len >= ENTROPY_WARN_MIN_BYTES && bits_per_byte < ENTROPY_WARN_BITS_PER_BYTE
+                {
+                    reporter.report(Event::Warning {
+                        text: format!(
+                            "ciphertext entropy is {bits_per_byte:.4} bits/byte, below the \
+                             {ENTROPY_WARN_BITS_PER_BYTE} expected of encrypted data; check the output"
+                        ),
+                    });
+                }
+                if reporter.narrates() {
+                    reporter.report(Event::Narration {
+                        text: nocap_crypt_ui::explain_entropy_result_ciphertext(bits_per_byte),
+                    });
+                }
             }
+            Err(e) => reporter.report(Event::Warning {
+                text: format!("entropy check could not read the output back: {e}"),
+            }),
         }
     }
 
@@ -604,6 +721,7 @@ fn run_encrypt_impl(
         }
     }
 
+    staged.commit(output_file, reporter)?;
     Ok(ExitCode::Success)
 }
 
@@ -671,7 +789,8 @@ fn run_decrypt_impl(
     let transfer_len = wanted_len.div_ceil(sector) * sector;
 
     let input_file = open_input_file(&args.input, reporter)?;
-    let output_file = open_output_file(&args.output, transfer_len, reporter)?;
+    let staged = StagedOutput::new(&args.output);
+    let output_file = open_output_file(staged.work_path(), transfer_len, reporter)?;
 
     narrate_sample_iv_if_applicable(reporter, input_len);
 
@@ -712,6 +831,7 @@ fn run_decrypt_impl(
         }
     }
 
+    staged.commit(output_file, reporter)?;
     Ok(ExitCode::Success)
 }
 
@@ -756,6 +876,7 @@ mod tests {
             small_file_threshold: DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             pin_to_submission_thread: true,
             dry_run_cryptsetup_compat: false,
+            no_entropy_check: false,
         };
 
         let exit = run_encrypt(&args, &Silent, false, true);
@@ -820,6 +941,7 @@ mod tests {
                 small_file_threshold: 0,
                 pin_to_submission_thread: false,
                 dry_run_cryptsetup_compat: false,
+                no_entropy_check: false,
             },
             &Silent,
             false,
@@ -923,6 +1045,7 @@ mod tests {
             small_file_threshold: DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             pin_to_submission_thread: true,
             dry_run_cryptsetup_compat: true,
+            no_entropy_check: false,
         };
 
         let reporter = RecordingReporter {
@@ -942,6 +1065,133 @@ mod tests {
 
         for p in [input_path, output_path, key_path] {
             std::fs::remove_file(p).ok();
+        }
+    }
+
+    struct Recorder(std::sync::Mutex<Vec<Event>>);
+
+    impl Reporter for Recorder {
+        fn report(&self, event: Event) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    fn encrypt_args(input: &Path, output: &Path, key: &Path) -> EncryptArgs {
+        EncryptArgs {
+            input: input.to_path_buf(),
+            output: output.to_path_buf(),
+            key_file: key.to_path_buf(),
+            key_format: KeyFormatArg::Raw,
+            cipher: CipherArg::AesXtsPlain64,
+            key_size: None,
+            align_block_size: 4096,
+            align_extra_block: 0,
+            max_workers: None,
+            small_file_threshold: DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
+            pin_to_submission_thread: true,
+            dry_run_cryptsetup_compat: false,
+            no_entropy_check: false,
+        }
+    }
+
+    fn partial_of(path: &Path) -> PathBuf {
+        let mut name = path.file_name().unwrap().to_os_string();
+        name.push(".nocap-partial");
+        path.with_file_name(name)
+    }
+
+    #[test]
+    fn an_abandoned_staged_output_is_removed_and_the_old_file_is_untouched() {
+        let final_path = temp_path("staged-abandon.img");
+        std::fs::write(&final_path, b"previous good image").unwrap();
+        {
+            let staged = StagedOutput::new(&final_path);
+            assert_eq!(staged.work_path(), partial_of(&final_path));
+            std::fs::write(staged.work_path(), b"half written").unwrap();
+            // Dropped without commit: what a failed run does.
+        }
+        assert!(!partial_of(&final_path).exists());
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"previous good image");
+        let _ = std::fs::remove_file(&final_path);
+    }
+
+    #[test]
+    fn a_committed_staged_output_replaces_the_old_file() {
+        let final_path = temp_path("staged-commit.img");
+        std::fs::write(&final_path, b"previous good image").unwrap();
+        let staged = StagedOutput::new(&final_path);
+        let file = create_sparse_output(staged.work_path(), 0).unwrap();
+        file.write_at_exact(0, &[7u8; 512]).unwrap();
+        staged.commit(file, &Silent).unwrap();
+        assert!(!partial_of(&final_path).exists());
+        assert_eq!(std::fs::read(&final_path).unwrap(), vec![7u8; 512]);
+        let _ = std::fs::remove_file(&final_path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_output_is_written_in_place() {
+        let target = temp_path("staged-link-target.img");
+        let link = temp_path("staged-link.img");
+        std::fs::write(&target, b"x").unwrap();
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let staged = StagedOutput::new(&link);
+        assert_eq!(staged.work_path(), link);
+        drop(staged);
+        assert!(
+            target.exists(),
+            "an in-place output is never deleted on failure"
+        );
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
+    }
+
+    #[test]
+    fn encrypt_leaves_only_the_final_file_and_can_skip_the_entropy_pass() {
+        let input = temp_path("flag-plain.img");
+        let output = temp_path("flag-cipher.img");
+        let key_path = temp_path("flag-key.bin");
+        std::fs::write(&input, vec![0x5au8; 128 * 1024]).unwrap();
+        let key: Vec<u8> = (0..64).map(|i| (i * 7 + 3) as u8).collect();
+        std::fs::write(&key_path, &key).unwrap();
+
+        let scored = |events: &[Event]| {
+            events
+                .iter()
+                .any(|e| matches!(e, Event::EntropyScore { .. }))
+        };
+
+        let with_check = Recorder(Default::default());
+        let args = encrypt_args(&input, &output, &key_path);
+        assert_eq!(
+            run_encrypt(&args, &with_check, false, true),
+            ExitCode::Success
+        );
+        assert!(scored(&with_check.0.lock().unwrap()));
+        assert!(output.exists() && !partial_of(&output).exists());
+        let first = std::fs::read(&output).unwrap();
+
+        let without_check = Recorder(Default::default());
+        let args = EncryptArgs {
+            no_entropy_check: true,
+            ..encrypt_args(&input, &output, &key_path)
+        };
+        assert_eq!(
+            run_encrypt(&args, &without_check, false, true),
+            ExitCode::Success
+        );
+        let events = without_check.0.lock().unwrap();
+        assert!(!scored(&events));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Event::Message { text } if text.contains("--no-entropy-check"))));
+        assert!(!events.iter().any(|e| matches!(e, Event::Warning { .. })));
+        // Skipping the check must not change what is written.
+        assert_eq!(std::fs::read(&output).unwrap(), first);
+
+        for p in [&input, &output, &key_path] {
+            let _ = std::fs::remove_file(p);
         }
     }
 }

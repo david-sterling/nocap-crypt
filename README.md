@@ -113,10 +113,12 @@ What a pipeline can rely on:
   | 7 | `NC-007` | I/O error |
   | 8 | `NC-008` | unsupported cipher or key length mismatch |
 
-* **One ordered stream.** Everything, errors included, goes to stdout with a UTC millisecond timestamp and a level (`INFO`, `PROG`, `ERROR`).
+* **One ordered stream.** Everything, errors included, goes to stdout with a UTC millisecond timestamp and a level (`INFO`, `PROG`, `WARN`, `ERROR`). A `WARN` line is something to look at that did not stop the run.
+* **No partial outputs.** `image encrypt` and `image decrypt` write to `<output>.nocap-partial` and rename it into place only after the run has fully succeeded. A failed run leaves nothing under the final name, and an existing output is untouched until its replacement is complete. (Outputs that are not plain files, such as block devices, are written in place.)
+* **Skip the entropy pass on big images.** After encrypting, the tool re-reads the output to check it looks random, which takes about as long again. `--no-entropy-check` (or `NOCAP_CRYPT_NO_ENTROPY_CHECK=true`) skips it; it is a sanity check, not a security property.
 * **Machine-readable on request.** `--log-format json` prints one JSON object per line and ends with an `outcome` event carrying the same tag.
 * **GitHub Actions.** A failed run also emits an `::error::` annotation, so the failure shows on the job summary without opening the log.
-* **No color when asked.** `--no-color`, or the standard `NO_COLOR` environment variable, in every mode.
+* **No color when asked.** `--no-color`, or the standard `NO_COLOR` environment variable, in every mode. Without color the closing banner becomes one ordinary line: `[INFO ] outcome: success [NC-000] completed successfully (7.0s)`.
 * **No key on disk needed.** The key can come from a pipe, which keeps a CI secret out of the workspace:
 
   ```bash

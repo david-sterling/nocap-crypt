@@ -36,10 +36,21 @@ impl Reporter for Ci {
                     write_line(Stream::Stdout, &annotation);
                 }
             }
-            write_line(
-                Stream::Stdout,
-                &render_outcome_banner(success, error_code, elapsed_ms, label, self.no_color),
-            );
+            if self.no_color {
+                // Without color the banner is five rows of block
+                // characters, which is noise in a build log. One
+                // ordinary line carries the same tag and exit meaning.
+                let level = if success { "INFO " } else { "ERROR" };
+                write_line(
+                    Stream::Stdout,
+                    &format!("{} [{level}] {}", timestamp_now(), format_human(&event)),
+                );
+            } else {
+                write_line(
+                    Stream::Stdout,
+                    &render_outcome_banner(success, error_code, elapsed_ms, label),
+                );
+            }
             return;
         }
         // `format_human`'s own `Event::Error` arm already prepends
@@ -47,7 +58,7 @@ impl Reporter for Ci {
         // marker, but redundant here since the `[ERROR]` level tag
         // already says it. Use the raw text for that one case instead.
         let body = match &event {
-            Event::Error { text } => text.clone(),
+            Event::Error { text } | Event::Warning { text } => text.clone(),
             other => format_human(other),
         };
         write_line(
@@ -64,6 +75,7 @@ impl Reporter for Ci {
 fn level_for(event: &Event) -> &'static str {
     match event {
         Event::Error { .. } => "ERROR",
+        Event::Warning { .. } => "WARN ",
         Event::Progress { .. } => "PROG ",
         _ => "INFO ",
     }
@@ -107,20 +119,14 @@ fn on_github_actions() -> bool {
 /// out of alignment the way freehand ASCII art can (see the frame
 /// widths in `nocap-crypt-cli::progress`, which are hand-drawn and
 /// verified separately for exactly that reason).
-fn render_outcome_banner(
-    success: bool,
-    error_code: &str,
-    elapsed_ms: u64,
-    label: &str,
-    no_color: bool,
-) -> String {
+fn render_outcome_banner(success: bool, error_code: &str, elapsed_ms: u64, label: &str) -> String {
     let elapsed_s = elapsed_ms as f64 / 1000.0;
     let (mark, word, bg) = if success {
         ("\u{2713}", "SUCCESS", "\x1b[42m\x1b[97m")
     } else {
         ("\u{2717}", "FAILURE", "\x1b[41m\x1b[97m")
     };
-    let (bg, reset) = if no_color { ("", "") } else { (bg, "\x1b[0m") };
+    let reset = "\x1b[0m";
 
     let content = format!("{mark}  {word} [{error_code}] \u{2014} {label} ({elapsed_s:.1}s)");
     let content_len = content.chars().count();
@@ -171,8 +177,7 @@ mod tests {
     #[test]
     fn outcome_banner_lines_are_all_equal_width() {
         for success in [true, false] {
-            let banner =
-                render_outcome_banner(success, "NC-003", 12345, "key validation failed", false);
+            let banner = render_outcome_banner(success, "NC-003", 12345, "key validation failed");
             let widths: Vec<usize> = banner
                 .lines()
                 .map(|line| {
@@ -197,17 +202,28 @@ mod tests {
 
     #[test]
     fn outcome_banner_contains_error_code_and_label() {
-        let banner = render_outcome_banner(false, "NC-003", 500, "key validation failed", false);
+        let banner = render_outcome_banner(false, "NC-003", 500, "key validation failed");
         assert!(banner.contains("NC-003"));
         assert!(banner.contains("key validation failed"));
         assert!(banner.contains("FAILURE"));
     }
 
     #[test]
-    fn outcome_banner_has_no_escape_bytes_when_no_color_is_set() {
-        let banner = render_outcome_banner(true, "NC-000", 500, "completed successfully", true);
-        assert!(!banner.contains('\x1b'));
-        assert!(banner.contains("SUCCESS"));
+    fn without_color_the_outcome_is_one_plain_line() {
+        let event = Event::Outcome {
+            success: false,
+            error_code: "NC-007".into(),
+            elapsed_ms: 500,
+            label: "I/O error".into(),
+        };
+        let line = format_human(&event);
+        assert_eq!(line, "outcome: failure [NC-007] I/O error (0.5s)");
+        assert!(!line.contains('\x1b') && !line.contains('\n'));
+    }
+
+    #[test]
+    fn warnings_get_their_own_level() {
+        assert_eq!(level_for(&Event::Warning { text: "x".into() }), "WARN ");
     }
 
     #[test]

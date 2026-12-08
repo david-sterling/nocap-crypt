@@ -60,6 +60,7 @@ fn encrypt_args_from_env() -> Result<EncryptArgs, String> {
         pin_to_submission_thread: optional_bool("NOCAP_CRYPT_PIN_TO_SUBMISSION_THREAD")?
             .unwrap_or(false),
         dry_run_cryptsetup_compat: false,
+        no_entropy_check: optional_bool("NOCAP_CRYPT_NO_ENTROPY_CHECK")?.unwrap_or(false),
     })
 }
 

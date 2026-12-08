@@ -84,6 +84,13 @@ pub enum Event {
     Message {
         text: String,
     },
+    /// Something the operator should look at that did not stop the
+    /// run. Its own event, not a `Message` with a prefix, so `--ci`
+    /// can tag it `[WARN ]` and a wrapper (a BitBake class, a CI step)
+    /// can pick warnings out without parsing prose.
+    Warning {
+        text: String,
+    },
     Error {
         text: String,
     },
@@ -165,11 +172,11 @@ pub trait Reporter: Send + Sync {
 
 /// Where a rendered line goes. Machine-readable output (`--log-format
 /// json`) and `--ci` logs are one ordered stream and stay entirely on
-/// stdout; human text sends [`Event::Error`] to stderr, so `nocap-crypt
+/// stdout; human text sends [`Event::Error`] and [`Event::Warning`] to stderr, so `nocap-crypt
 /// ... > out.txt` still shows what went wrong and a pipeline reading
 /// stdout doesn't have to filter failures out of the results.
 pub(crate) fn stream_for(event: &Event, json: bool) -> Stream {
-    if !json && matches!(event, Event::Error { .. }) {
+    if !json && matches!(event, Event::Error { .. } | Event::Warning { .. }) {
         Stream::Stderr
     } else {
         Stream::Stdout
@@ -265,6 +272,7 @@ pub(crate) fn format_human(event: &Event) -> String {
         Event::Narration { text } => format!("  \u{2192} {text}"),
         Event::Banner { text } => text.clone(),
         Event::Message { text } => text.clone(),
+        Event::Warning { text } => format!("warning: {text}"),
         Event::Error { text } => format!("error: {text}"),
     }
 }
