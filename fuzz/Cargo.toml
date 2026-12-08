@@ -1,0 +1,52 @@
+[package]
+name = "nocap-crypt-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+nocap-crypt-core = { path = "../crates/nocap-crypt-core" }
+nocap-crypt-keymgmt = { path = "../crates/nocap-crypt-keymgmt" }
+nocap-crypt-luks = { path = "../crates/nocap-crypt-luks" }
+
+# Kept out of the main workspace: cargo-fuzz needs nightly + libFuzzer.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+# Fuzz with overflow checks on, so arithmetic overflow is a finding.
+overflow-checks = true
+
+[[bin]]
+name = "key_material"
+path = "fuzz_targets/key_material.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cipher_spec"
+path = "fuzz_targets/cipher_spec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "luks_header"
+path = "fuzz_targets/luks_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sector_roundtrip"
+path = "fuzz_targets/sector_roundtrip.rs"
+test = false
+doc = false
+bench = false

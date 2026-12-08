@@ -24,12 +24,10 @@ license-file = "LICENSE"
 [workspace.dependencies]
 aes = "0.9"
 xts-mode = "0.6"
-cbc = "0.2"
 sha2 = "0.11"
 cipher = "0.5"
 rayon = "1.10"
 indicatif = "0.18"
-crossterm = "0.29"
 console = "0.16"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
