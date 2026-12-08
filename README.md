@@ -40,6 +40,19 @@ The kernel elites have been lying to you. They want you to believe you need `--p
 
 ## 📦 Installation
 
+Prebuilt binaries are attached to every [release](https://github.com/david-sterling/nocap-crypt/releases):
+
+| Asset | For |
+|---|---|
+| `nocap-crypt-linux-x86_64-static`, `nocap-crypt-linux-arm64-static` | Any Linux of that architecture. Statically linked (musl), no dependency on the system C library: Alpine, minimal containers, older distributions, CI images. **Start here if unsure.** |
+| `nocap-crypt-linux-x86_64`, `-arm64`, `-armv7` | Linked against glibc, for distributions at least as new as the build runner |
+| `nocap-crypt-macos-arm64` | Apple Silicon |
+| `nocap-crypt-windows-x86_64` | Windows |
+
+The static builds appear from 0.0.6 on. They produce the same bytes and run at the same speed as the glibc ones.
+
+Or with Cargo:
+
 ```bash
 cargo install --git https://github.com/david-sterling/nocap-crypt nocap-crypt-cli
 ```
