@@ -257,12 +257,12 @@ impl LiveProgress {
                     FinalEnding::TinfoilHat => tinfoil_hat(),
                 };
                 // Sampled after the workers are done, so this is the
-                // map's true final state; a fresh tracker has no heat,
-                // so every finished cell reads as sealed.
+                // map's true final state; a settled tracker has no
+                // afterglow, so every finished cell reads as sealed.
                 let ending = meme_frame(
                     ending,
                     &self.map,
-                    &mut Tracker::new(self.map.cells()),
+                    &mut Tracker::settled(&self.map),
                     self.grid_cols,
                     0,
                     &self.context,
