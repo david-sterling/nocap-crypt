@@ -114,7 +114,7 @@ fn run_case_batched(v: &RawVector) -> bool {
     let key = hex::decode(&v.key).unwrap();
     let pt = hex::decode(&v.pt).unwrap();
     let ct = hex::decode(&v.ct).unwrap();
-    if pt.len() % 16 != 0 {
+    if !pt.len().is_multiple_of(16) {
         return false;
     }
     let tweak: [u8; 16] = hex::decode(&v.tweak).unwrap().try_into().unwrap();
