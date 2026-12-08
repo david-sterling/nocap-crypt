@@ -9,6 +9,7 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
+use zeroize::Zeroizing;
 
 use nocap_crypt_core::CipherSpec;
 use rand::rngs::SysRng;
@@ -20,8 +21,10 @@ use thiserror::Error;
 /// via `rand::rngs::SysRng`) — never a seedable PRNG. `SysRng` is
 /// fallible (OS entropy sourcing can in principle fail), so a failure
 /// here panics rather than silently handing back a zeroed/weak key.
-pub fn generate_key(spec: &CipherSpec) -> Vec<u8> {
-    let mut key = vec![0u8; spec.required_key_bytes()];
+/// The key is returned in [`Zeroizing`], so it is overwritten in memory
+/// as soon as the caller drops it.
+pub fn generate_key(spec: &CipherSpec) -> Zeroizing<Vec<u8>> {
+    let mut key = Zeroizing::new(vec![0u8; spec.required_key_bytes()]);
     SysRng
         .try_fill_bytes(&mut key)
         .expect("OS CSPRNG failed to fill key material");

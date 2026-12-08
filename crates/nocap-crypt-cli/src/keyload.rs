@@ -2,6 +2,7 @@
 //! subcommand that touches key material.
 
 use std::path::Path;
+use zeroize::Zeroizing;
 
 use clap::ValueEnum;
 use nocap_crypt_core::{CipherSpec, CipherSpecError};
@@ -63,8 +64,14 @@ impl std::fmt::Display for KeyLoadError {
     }
 }
 
-pub fn load_key_file(path: &Path, format: KeyFormatArg) -> Result<Vec<u8>, KeyLoadError> {
-    let raw = std::fs::read(path).map_err(KeyLoadError::Io)?;
+/// Both the file's bytes as read (the key itself, or its hex/base64
+/// text) and the decoded key are held in [`Zeroizing`], so neither
+/// outlives its use in this process's heap.
+pub fn load_key_file(
+    path: &Path,
+    format: KeyFormatArg,
+) -> Result<Zeroizing<Vec<u8>>, KeyLoadError> {
+    let raw = Zeroizing::new(std::fs::read(path).map_err(KeyLoadError::Io)?);
     let fmt = format.resolve(&raw);
     parse_key(&raw, fmt).map_err(KeyLoadError::Parse)
 }

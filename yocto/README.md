@@ -137,6 +137,12 @@ ignores trailing padding, so nothing else is needed; for a raw payload,
 * The same key and the same input give byte-identical output (XTS and
   CBC-ESSIV are deterministic), so the step does not disturb reproducible
   builds.
+* **That determinism is also a leak if a key is reused.** Two releases
+  encrypted with the same key show an observer exactly which sectors changed
+  between them, and an unchanged sector can be copied from an old release
+  into a new one undetected. Use a new key for every release (and per device
+  where you can), and authenticate the image with dm-verity. Reusing a key is
+  only harmless for rebuilding the *same* image.
 * The key *path* is part of the conversion command and therefore of the image
   task's signature. Two builders with the key in different places rebuild the
   image step; use the same path everywhere if that matters to you.

@@ -22,7 +22,9 @@ edition = "2021"
 license-file = "LICENSE"
 
 [workspace.dependencies]
-aes = "0.9"
+# `zeroize`: the expanded round keys are wiped when a cipher is dropped.
+aes = { version = "0.9", features = ["zeroize"] }
+zeroize = "1"
 xts-mode = "0.6"
 sha2 = "0.11"
 cipher = "0.5"

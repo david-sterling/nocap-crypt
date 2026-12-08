@@ -247,7 +247,7 @@ fn resolve_spec_and_key(
     key_file: &Path,
     key_format: KeyFormatArg,
     reporter: &dyn Reporter,
-) -> Result<(CipherSpec, Vec<u8>), ExitCode> {
+) -> Result<(CipherSpec, zeroize::Zeroizing<Vec<u8>>), ExitCode> {
     let spec = resolve_cipher_spec(cipher, key_size).map_err(|e| {
         reporter.report(Event::Error {
             text: e.to_string(),

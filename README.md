@@ -223,10 +223,11 @@ Short answer: not through the cipher. Through your key handling, maybe.
 
 ### Where to be careful: key management
 
+* **Key material is wiped from memory.** The key, its encoded form as read from the file, the ESSIV salt key and the expanded AES round keys are overwritten when they go out of use. This narrows the window for a core dump or a memory-scraping bug; it does not protect against swap, the page cache of the key file, or someone who can read the process while it runs.
 * **Generate, don't invent.** Use `nocap-crypt keygen` (OS CSPRNG, full 256-bit strength). A key derived from a passphrase is only as strong as the passphrase, with or without quantum computers. If you must, use a memory-hard KDF (Argon2id).
 * **Harvest now, decrypt later.** If the key ever travels wrapped with RSA or ECDH (classic TLS, PGP, an RSA-wrapped key blob), someone recording it today can unwrap it once a large quantum computer exists, and then decrypt the image. The image outlives the transport.
 * **Wrap keys with a hybrid KEM.** Use X25519 + ML-KEM-768 (for example the `X25519MLKEM768` group in TLS 1.3) so the wrap holds if either one survives. Wrapping under another AES-256 key (a KMS or HSM master key) is also fine.
-* **One key per image, rotate on a schedule.** It limits what a single leaked or later-broken wrap exposes.
+* **One key per image, rotate on a schedule.** It limits what a single leaked or later-broken wrap exposes. It also matters for a reason that has nothing to do with quantum computers: XTS and CBC-ESSIV are deterministic, so two images under the same key reveal which sectors differ between them.
 * **Sign what you ship.** XTS and CBC-ESSIV give confidentiality only; nobody, quantum or not, needs the key to corrupt ciphertext. Authenticate the image separately, see below.
 
 ### Integrity: dm-verity and friends
