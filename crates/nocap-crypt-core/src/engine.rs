@@ -106,10 +106,10 @@ impl SectorEngine {
     /// every build.
     pub fn uses_aws_lc(&self) -> bool {
         #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
-        if matches!(self, SectorEngine::Xts(XtsVariant::Aes256AwsLc(_))) {
-            return true;
-        }
-        false
+        let by_aws_lc = matches!(self, SectorEngine::Xts(XtsVariant::Aes256AwsLc(_)));
+        #[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
+        let by_aws_lc = false;
+        by_aws_lc
     }
 
     pub fn new(spec: CipherSpec, key: &[u8]) -> Result<Self, KeyError> {
