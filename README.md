@@ -63,11 +63,23 @@ cd nocap-crypt
 cargo build --release
 ```
 
-AES-XTS runs on this project's own batched implementation, which hands a whole sector's 32 blocks to the CPU at once (about four times the single-core speed of the block-at-a-time `xts-mode` crate that releases up to 0.0.5 used). The old one is still there as a build option, with identical output:
+### Choosing the AES-XTS implementation
+
+Three are available at build time. All produce the same bytes; `nocap-crypt --version` says which one a binary has.
+
+| Build | Implementation | One core | Notes |
+|---|---|---|---|
+| default | This project's batched Rust | about 2.0 GB/s | Pure Rust, no `unsafe`, builds anywhere. What the release binaries use. |
+| `--features aws-lc` | [AWS-LC](https://github.com/aws/aws-lc) assembly, for AES-256 keys | about 2.7 GB/s | Needs a C compiler; adds a C library and one small `unsafe` module; binary grows from 1.8 to 4.2 MB. Other key sizes use the Rust code. |
+| `--features legacy-xts-mode` | The `xts-mode` crate, as in 0.0.5 and earlier | about 0.5 GB/s | Kept as an independent reference and fallback. |
 
 ```bash
-cargo build --release --features legacy-xts-mode
+cargo build --release                             # batched Rust
+cargo build --release --features aws-lc           # AWS-LC
+cargo build --release --features legacy-xts-mode  # xts-mode crate
 ```
+
+Figures are end-to-end throughput of `nocap-crypt bench` with one worker on an 11th-gen Core i5. From about four workers up, all three are limited by disk and memory, not by the cipher, so the choice matters mostly on small core counts and CPU-limited containers. The `aws-lc` build links the regular AWS-LC, not its FIPS-validated module.
 
 ## 🛠️ Usage
 

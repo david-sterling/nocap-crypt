@@ -10,6 +10,8 @@ pub mod cipherspec;
 pub mod engine;
 pub mod iv;
 pub mod xts;
+#[cfg(feature = "aws-lc")]
+pub mod xts_awslc;
 
 pub use cipher::KeyError;
 pub use cipherspec::{AesKeyBits, CipherMode, CipherSpec, CipherSpecError};

@@ -26,6 +26,8 @@ license-file = "LICENSE"
 aes = { version = "0.9", features = ["zeroize"] }
 zeroize = "1"
 xts-mode = "0.6"
+# Optional AES-XTS backend (the `aws-lc` feature of nocap-crypt-core).
+aws-lc-sys = "0.47"
 sha2 = "0.11"
 cipher = "0.5"
 rayon = "1.10"
