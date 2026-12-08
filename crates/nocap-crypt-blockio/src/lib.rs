@@ -6,4 +6,4 @@ pub mod alignment;
 pub mod sectorio;
 
 pub use alignment::{align_up, check_alignment, is_aligned, AlignedBuffer, AlignmentReport};
-pub use sectorio::{create_sparse_output, SectorFile};
+pub use sectorio::{create_sparse_output, SectorFile, DIRECT_IO_ALIGNMENT};

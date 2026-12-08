@@ -11,7 +11,7 @@
 
 use std::io;
 
-use nocap_crypt_blockio::SectorFile;
+use nocap_crypt_blockio::{AlignedBuffer, SectorFile, DIRECT_IO_ALIGNMENT};
 use nocap_crypt_core::{SectorEngine, SECTOR_SIZE};
 use rayon::prelude::*;
 
@@ -110,6 +110,19 @@ pub fn process_ranges(
     }
 }
 
+thread_local! {
+    /// One chunk buffer per worker thread, reused for every chunk that
+    /// thread processes, and aligned for `O_DIRECT` so the file layer
+    /// reads into it and writes from it with no intermediate copy.
+    ///
+    /// Before this, every chunk allocated and zeroed its own buffer and
+    /// the file layer allocated two more (one per direction) and copied
+    /// the chunk through each. That was a tenth of the run on glibc and
+    /// over a third on musl, whose `memcpy` and allocator are slower.
+    static CHUNK_BUF: std::cell::RefCell<Option<AlignedBuffer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_one_range(
     input: &SectorFile,
@@ -126,23 +139,32 @@ fn process_one_range(
     }
     let byte_offset = range.first_sector * SECTOR_SIZE as u64;
     let byte_len = (range.sector_count as usize) * SECTOR_SIZE;
-    let mut buf = vec![0u8; byte_len];
 
-    // Only real bytes are read; any tail beyond data_len within the
-    // final sector is implicitly zero (the buffer's own
-    // zero-initialization).
-    let available = data_len.saturating_sub(byte_offset).min(byte_len as u64) as usize;
-    if available > 0 {
-        input.read_at_exact(byte_offset, &mut buf[..available])?;
-    }
+    CHUNK_BUF.with(|cell| -> io::Result<()> {
+        let mut slot = cell.borrow_mut();
+        if slot.as_ref().is_none_or(|b| b.len() < byte_len) {
+            *slot = Some(AlignedBuffer::new(byte_len, DIRECT_IO_ALIGNMENT));
+        }
+        let buf = &mut slot.as_mut().expect("just filled").as_mut_slice()[..byte_len];
 
-    if encrypt {
-        engine.encrypt_range(range.first_sector, &mut buf);
-    } else {
-        engine.decrypt_range(range.first_sector, &mut buf);
-    }
+        // Only real bytes are read. Anything past `data_len` in this
+        // chunk (the tail of the last sector, alignment padding) must
+        // be zero plaintext, and the buffer still holds the previous
+        // chunk's bytes, so that part is cleared explicitly.
+        let available = data_len.saturating_sub(byte_offset).min(byte_len as u64) as usize;
+        if available > 0 {
+            input.read_at_exact(byte_offset, &mut buf[..available])?;
+        }
+        buf[available..].fill(0);
 
-    output.write_at_exact(byte_offset, &buf)?;
+        if encrypt {
+            engine.encrypt_range(range.first_sector, buf);
+        } else {
+            engine.decrypt_range(range.first_sector, buf);
+        }
+
+        output.write_at_exact(byte_offset, buf)
+    })?;
     if let Some(observer) = progress {
         observer.range_finished(index, byte_len as u64);
     }
