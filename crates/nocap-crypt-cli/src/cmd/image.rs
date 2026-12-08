@@ -301,6 +301,21 @@ fn narrate_cipher_intro(reporter: &dyn Reporter, spec: &CipherSpec) {
         cipher: spec.as_str(),
         key_bits: spec.aes_bits.bits(),
     });
+    // Say which cryptographic module did the work, with the version
+    // string an auditor would match against a certificate. Reported as
+    // a plain message so it also shows in --governance.
+    #[cfg(feature = "aws-lc-fips")]
+    reporter.report(Event::Message {
+        text: format!(
+            "AES-XTS provider: {} (FIPS mode: {})",
+            nocap_crypt_core::xts_awslc::library_version(),
+            if nocap_crypt_core::xts_awslc::fips_mode() {
+                "on"
+            } else {
+                "OFF"
+            }
+        ),
+    });
 }
 
 fn build_engine(

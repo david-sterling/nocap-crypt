@@ -31,7 +31,7 @@ pub enum XtsVariant {
     Aes256(Xts<Aes256>),
     /// AES-256 through AWS-LC, when built with the `aws-lc` feature
     /// and AWS-LC accepts the key.
-    #[cfg(feature = "aws-lc")]
+    #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
     Aes256AwsLc(crate::xts_awslc::AwsLcXts256),
 }
 
@@ -44,12 +44,23 @@ type Xts<C> = crate::xts::BatchedXts<C>;
 type Xts<C> = xts_mode::Xts128<C>;
 
 /// Which XTS implementation was compiled in, for diagnostics. With
-/// `aws-lc`, AWS-LC handles AES-256 and the Rust code the other sizes.
-#[cfg(feature = "aws-lc")]
+/// either AWS-LC feature, AWS-LC handles AES-256 and the Rust code the
+/// other key sizes.
+#[cfg(feature = "aws-lc-fips")]
+pub const XTS_BACKEND: &str = "aws-lc-fips";
+#[cfg(all(feature = "aws-lc", not(feature = "aws-lc-fips")))]
 pub const XTS_BACKEND: &str = "aws-lc";
-#[cfg(all(not(feature = "aws-lc"), not(feature = "legacy-xts-mode")))]
+#[cfg(all(
+    not(feature = "aws-lc"),
+    not(feature = "aws-lc-fips"),
+    not(feature = "legacy-xts-mode")
+))]
 pub const XTS_BACKEND: &str = "batched";
-#[cfg(all(not(feature = "aws-lc"), feature = "legacy-xts-mode"))]
+#[cfg(all(
+    not(feature = "aws-lc"),
+    not(feature = "aws-lc-fips"),
+    feature = "legacy-xts-mode"
+))]
 pub const XTS_BACKEND: &str = "xts-mode";
 
 macro_rules! xts_crypt {
@@ -109,7 +120,7 @@ impl SectorEngine {
                 let (k1, k2) = key.split_at(half);
                 // AWS-LC only does XTS with AES-256, and declines a key
                 // whose halves are equal; the Rust path covers both.
-                #[cfg(feature = "aws-lc")]
+                #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
                 if spec.aes_bits == AesKeyBits::Bits256 {
                     if let Some(xts) = crate::xts_awslc::AwsLcXts256::new(key) {
                         return Ok(SectorEngine::Xts(XtsVariant::Aes256AwsLc(xts)));
@@ -169,7 +180,7 @@ impl SectorEngine {
                 XtsVariant::Aes128(xts) => xts_crypt!(xts, first_sector, buf, encrypt),
                 XtsVariant::Aes192(xts) => xts_crypt!(xts, first_sector, buf, encrypt),
                 XtsVariant::Aes256(xts) => xts_crypt!(xts, first_sector, buf, encrypt),
-                #[cfg(feature = "aws-lc")]
+                #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
                 XtsVariant::Aes256AwsLc(xts) => xts.encrypt_sectors(first_sector, buf),
             },
             SectorEngine::CbcEssiv(variant) => {
@@ -187,7 +198,7 @@ impl SectorEngine {
                 XtsVariant::Aes128(xts) => xts_crypt!(xts, first_sector, buf, decrypt),
                 XtsVariant::Aes192(xts) => xts_crypt!(xts, first_sector, buf, decrypt),
                 XtsVariant::Aes256(xts) => xts_crypt!(xts, first_sector, buf, decrypt),
-                #[cfg(feature = "aws-lc")]
+                #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
                 XtsVariant::Aes256AwsLc(xts) => xts.decrypt_sectors(first_sector, buf),
             },
             SectorEngine::CbcEssiv(variant) => {

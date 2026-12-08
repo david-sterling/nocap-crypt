@@ -1,11 +1,14 @@
-//! AES-256-XTS through AWS-LC, for builds with the `aws-lc` feature.
+//! AES-256-XTS through AWS-LC, for builds with the `aws-lc` or
+//! `aws-lc-fips` feature.
 //!
 //! AWS-LC's XTS is hand-written assembly (an AVX-512/VAES path on CPUs
 //! that have it) and measures about two and a half times faster per
 //! core than [`crate::xts`]. It is also the implementation AWS-LC's
-//! FIPS 140-3 validation covers, which is the other reason to want it;
-//! note that this crate links the regular `aws-lc-sys` build, not the
-//! validated module.
+//! FIPS 140-3 validation covers, which is the other reason to want it.
+//! `aws-lc` links the regular library; `aws-lc-fips` links the FIPS
+//! module, which runs its self-tests at start-up and operates in FIPS
+//! mode ([`fips_mode`] reports it). If both features are on, the FIPS
+//! module is used.
 //!
 //! This is the only `unsafe` code in the crate. The surface is kept
 //! small on purpose: one context type that frees itself, and one loop
@@ -18,6 +21,9 @@
 use std::ffi::c_int;
 use std::ptr;
 
+#[cfg(feature = "aws-lc-fips")]
+use aws_lc_fips_sys as ffi;
+#[cfg(not(feature = "aws-lc-fips"))]
 use aws_lc_sys as ffi;
 use zeroize::Zeroizing;
 
@@ -25,6 +31,26 @@ use crate::iv::{plain64_iv, IV_SECTOR_SIZE};
 
 const SECTOR: usize = IV_SECTOR_SIZE as usize;
 const KEY_LEN: usize = 64;
+
+/// Whether the linked AWS-LC is operating in FIPS mode. Always false
+/// for the `aws-lc` feature, true for a healthy `aws-lc-fips` build.
+pub fn fips_mode() -> bool {
+    // SAFETY: no preconditions; reads a constant of the linked library.
+    unsafe { ffi::FIPS_mode() == 1 }
+}
+
+/// The linked library's own description of itself, which includes its
+/// AWS-LC version (and `FIPS` for the FIPS module). This is what to
+/// compare against a CMVP certificate.
+pub fn library_version() -> String {
+    // SAFETY: `OpenSSL_version(0)` (OPENSSL_VERSION) returns a pointer
+    // to a static NUL-terminated string.
+    unsafe {
+        std::ffi::CStr::from_ptr(ffi::OpenSSL_version(0))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
 
 /// An AES-256-XTS key AWS-LC has accepted.
 ///
@@ -259,5 +285,13 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn fips_mode_matches_the_feature_this_was_built_with() {
+        assert_eq!(fips_mode(), cfg!(feature = "aws-lc-fips"));
+        let version = library_version();
+        assert!(version.contains("AWS-LC"), "unexpected version: {version}");
+        assert_eq!(version.contains("FIPS"), cfg!(feature = "aws-lc-fips"));
     }
 }

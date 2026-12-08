@@ -51,10 +51,11 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
-      # AES-XTS has three build-time implementations: this repository's
-      # batched Rust (default), the `xts-mode` crate (`legacy-xts-mode`)
-      # and AWS-LC (`aws-lc`). All three must keep compiling and passing
-      # the same known-answer tests.
+      # AES-XTS has four build-time implementations: this repository's
+      # batched Rust (default), the `xts-mode` crate (`legacy-xts-mode`),
+      # AWS-LC (`aws-lc`) and the AWS-LC FIPS module (`aws-lc-fips`, in
+      # its own job below). All must keep compiling and passing the same
+      # known-answer tests.
       - name: Test with the legacy XTS backend
         run: |
           cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/legacy-xts-mode --all-targets -- -D warnings
@@ -65,6 +66,49 @@ jobs:
         run: |
           cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc --all-targets -- -D warnings
           cargo test --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc
+
+  # The AWS-LC FIPS module needs CMake, Go and Perl on top of a C
+  # compiler, and takes a few minutes to build, so it gets its own job.
+  # The tests include one that fails unless the linked library reports
+  # FIPS mode on.
+  fips:
+    name: aws-lc-fips
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: aws-lc-fips
+
+      - name: Toolchain the FIPS module is built with
+        run: |
+          cc --version | head -n 1
+          cmake --version | head -n 1
+          go version
+          perl -v | sed -n 2p
+
+      - name: Clippy
+        run: cargo clippy --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc-fips --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p nocap-crypt-core -p nocap-crypt-cli --features nocap-crypt-cli/aws-lc-fips
+
+      - name: The binary reports the FIPS module
+        run: |
+          cargo build --locked --release -p nocap-crypt-cli --features aws-lc-fips
+          bin=target/release/nocap-crypt
+          "$bin" --version | grep -F '(xts: aws-lc-fips)'
+          work=$(mktemp -d -p "$PWD/target")
+          head -c 1000000 /dev/urandom > "$work/in"
+          "$bin" -q keygen --output "$work/key"
+          "$bin" --ci --no-color image encrypt --input "$work/in" --output "$work/enc" --key-file "$work/key" | tee "$work/log"
+          grep -F 'FIPS mode: on' "$work/log"
 
   # The ARM release targets are built with `cross`; build them here too so a
   # breakage shows up on the PR instead of on the release tag.
