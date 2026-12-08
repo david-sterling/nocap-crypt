@@ -84,12 +84,13 @@ fn dispatch_with_progress(
     } else {
         let progress = LiveProgress::start(
             job.progress_total_bytes,
+            job.ranges.len(),
             context,
             show_progress,
             reporter.progress_flavor(),
             no_color,
         );
-        let progress_counter: Option<&AtomicU64> = progress.as_ref().map(|p| p.counter().as_ref());
+        let observer = progress.as_ref().map(|p| p.observer());
         let result = process_ranges(
             job.input_file,
             job.output_file,
@@ -98,7 +99,7 @@ fn dispatch_with_progress(
             job.real_data_len,
             job.concurrency,
             job.encrypt,
-            progress_counter,
+            observer,
         );
         if let Some(p) = progress {
             p.finish();
@@ -215,6 +216,16 @@ pub struct DecryptArgs {
     pub small_file_threshold: u64,
     #[arg(long, default_value_t = false)]
     pub pin_to_submission_thread: bool,
+    /// Length in bytes of the original plaintext. The output is cut to
+    /// exactly this length, and sectors beyond it are not decrypted.
+    ///
+    /// A headerless volume does not record how long its content was,
+    /// and `image encrypt` pads its output (`--align-block-size`,
+    /// `--align-extra-block`), so without this the decrypted file is
+    /// the plaintext followed by zero padding. `image encrypt` prints
+    /// the value to pass here.
+    #[arg(long)]
+    pub plaintext_len: Option<u64>,
 }
 
 // --- Shared encrypt/decrypt preamble -----------------------------------
@@ -506,6 +517,16 @@ fn run_encrypt_impl(
         aligned: true,
         required_alignment: args.align_block_size,
     });
+    if output_size != input_len {
+        // The volume is headerless, so nothing in it records where the
+        // content ends; say it here, where it can still be written down.
+        reporter.report(Event::Message {
+            text: format!(
+                "padding: {input_len} plaintext bytes -> {output_size} ciphertext bytes \
+                 (decrypt with --plaintext-len {input_len} to get the exact input back)"
+            ),
+        });
+    }
     if reporter.narrates() {
         reporter.report(Event::Narration {
             text: nocap_crypt_ui::explain_alignment_context().to_string(),
@@ -638,16 +659,34 @@ fn run_decrypt_impl(
         reporter,
     );
 
+    // How much plaintext to produce: all of it, unless the caller
+    // knows the original was shorter than the (padded) ciphertext.
+    let wanted_len = match args.plaintext_len {
+        Some(len) if len > input_len => {
+            reporter.report(Event::Error {
+                text: format!(
+                    "--plaintext-len {len} is longer than the ciphertext ({input_len} bytes)"
+                ),
+            });
+            return Err(ExitCode::InvalidArgs);
+        }
+        Some(len) => len,
+        None => input_len,
+    };
+    // A sector is decrypted whole or not at all, so the transfer
+    // covers `wanted_len` rounded up to a sector; the output is cut
+    // back to `wanted_len` afterwards.
+    let sector = nocap_crypt_core::SECTOR_SIZE as u64;
+    let transfer_len = wanted_len.div_ceil(sector) * sector;
+
     let input_file = open_input_file(&args.input, reporter)?;
-    let output_file = open_output_file(&args.output, input_len, reporter)?;
+    let output_file = open_output_file(&args.output, transfer_len, reporter)?;
 
     narrate_sample_iv_if_applicable(reporter, input_len);
 
-    // Decrypt has no padding concept — the ciphertext's own length is
-    // the whole story, so `real_data_len` and `progress_total_bytes`
-    // are the same value here (unlike encrypt, see that function's
-    // `chunk_ranges`/`transfer_and_report_timing` call comments).
-    let ranges = chunk_ranges(input_len, sys_info.chunk_sectors);
+    // `real_data_len` stays the ciphertext's own length: it only clamps
+    // reads, and the last wanted sector must be read in full.
+    let ranges = chunk_ranges(wanted_len, sys_info.chunk_sectors);
     transfer_and_report_timing(
         reporter,
         TransferJob {
@@ -656,7 +695,7 @@ fn run_decrypt_impl(
             engine: &engine,
             ranges: &ranges,
             real_data_len: input_len,
-            progress_total_bytes: input_len,
+            progress_total_bytes: transfer_len,
             concurrency,
             encrypt: false,
         },
@@ -672,6 +711,15 @@ fn run_decrypt_impl(
         show_progress,
         no_color,
     )?;
+
+    if wanted_len != transfer_len {
+        if let Err(e) = output_file.set_len(wanted_len) {
+            reporter.report(Event::Error {
+                text: format!("truncating {}: {e}", args.output.display()),
+            });
+            return Err(ExitCode::Io);
+        }
+    }
 
     Ok(ExitCode::Success)
 }
@@ -747,6 +795,7 @@ mod tests {
             max_workers: None,
             small_file_threshold: DEFAULT_SMALL_FILE_THRESHOLD_BYTES,
             pin_to_submission_thread: true,
+            plaintext_len: None,
         };
         let exit = run_decrypt(&decrypt_args, &Silent, false, true);
         assert_eq!(exit, ExitCode::Success);
@@ -756,6 +805,91 @@ mod tests {
         for p in [input_path, output_path, key_path, decrypted_path] {
             std::fs::remove_file(p).ok();
         }
+    }
+
+    fn round_trip(plaintext: &[u8], plaintext_len: Option<u64>, tag: &str) -> (ExitCode, Vec<u8>) {
+        let input_path = temp_path(&format!("{tag}-plain.img"));
+        let cipher_path = temp_path(&format!("{tag}-cipher.img"));
+        let output_path = temp_path(&format!("{tag}-out.img"));
+        let key_path = temp_path(&format!("{tag}-key.bin"));
+        std::fs::write(&input_path, plaintext).unwrap();
+        std::fs::write(&key_path, (0..64).map(|i| i as u8).collect::<Vec<u8>>()).unwrap();
+
+        let exit = run_encrypt(
+            &EncryptArgs {
+                input: input_path.clone(),
+                output: cipher_path.clone(),
+                key_file: key_path.clone(),
+                key_format: KeyFormatArg::Raw,
+                cipher: CipherArg::AesXtsPlain64,
+                key_size: None,
+                align_block_size: 4096,
+                align_extra_block: 1,
+                max_workers: None,
+                small_file_threshold: 0,
+                pin_to_submission_thread: false,
+                dry_run_cryptsetup_compat: false,
+            },
+            &Silent,
+            false,
+            true,
+        );
+        assert_eq!(exit, ExitCode::Success);
+
+        let exit = run_decrypt(
+            &DecryptArgs {
+                input: cipher_path.clone(),
+                output: output_path.clone(),
+                key_file: key_path.clone(),
+                key_format: KeyFormatArg::Raw,
+                cipher: CipherArg::AesXtsPlain64,
+                key_size: None,
+                max_workers: None,
+                small_file_threshold: 0,
+                pin_to_submission_thread: false,
+                plaintext_len,
+            },
+            &Silent,
+            false,
+            true,
+        );
+        let recovered = std::fs::read(&output_path).unwrap_or_default();
+        for p in [input_path, cipher_path, output_path, key_path] {
+            std::fs::remove_file(p).ok();
+        }
+        (exit, recovered)
+    }
+
+    /// Encrypt pads its output, and a headerless volume can't say
+    /// where the content ended; `--plaintext-len` is what makes
+    /// decrypt the exact inverse. Lengths cover: mid-sector, exactly
+    /// one sector, exactly one alignment block, and several chunks.
+    #[test]
+    fn plaintext_len_makes_decrypt_the_exact_inverse_of_encrypt() {
+        for len in [1usize, 511, 512, 4096, 4097, 300_000] {
+            let plaintext: Vec<u8> = (0..len as u32).map(|i| (i % 251) as u8).collect();
+            let (exit, recovered) =
+                round_trip(&plaintext, Some(len as u64), &format!("exact-{len}"));
+            assert_eq!(exit, ExitCode::Success, "len={len}");
+            assert_eq!(recovered, plaintext, "len={len}");
+        }
+    }
+
+    #[test]
+    fn without_plaintext_len_decrypt_returns_the_padded_length() {
+        let plaintext = vec![7u8; 5000];
+        let (exit, recovered) = round_trip(&plaintext, None, "padded");
+        assert_eq!(exit, ExitCode::Success);
+        // ceil(5000 / 4096) + 1 extra block = 3 blocks.
+        assert_eq!(recovered.len(), 3 * 4096);
+        assert_eq!(&recovered[..5000], plaintext.as_slice());
+        assert!(recovered[5000..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn plaintext_len_beyond_the_ciphertext_is_rejected() {
+        let (exit, _) = round_trip(&[1u8; 100], Some(1_000_000), "toolong");
+        assert_eq!(exit, ExitCode::InvalidArgs);
     }
 
     struct RecordingReporter {

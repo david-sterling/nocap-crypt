@@ -1,6 +1,6 @@
 use rand::seq::IndexedRandom;
 
-use crate::event::{Event, ProgressFlavor, Reporter};
+use crate::event::{stream_for, write_line, Event, ProgressFlavor, Reporter};
 use crate::quotes::SATIRICAL_QUOTES;
 
 /// The "Boss Key" reporter: same [`Event`] data as every other mode
@@ -17,12 +17,13 @@ impl Reporter for Corporate {
         if json_suppressed_in_corporate(&event) {
             return;
         }
+        let stream = stream_for(&event, self.json);
         if self.json {
             if let Ok(line) = serde_json::to_string(&event) {
-                println!("{line}");
+                write_line(stream, &line);
             }
         } else if let Some(line) = format_corporate(&event) {
-            println!("{line}");
+            write_line(stream, &line);
         }
     }
 

@@ -35,13 +35,13 @@ The kernel elites have been lying to you. They want you to believe you need `--p
 * 🚀 **Zero Kernel Dependencies:** Bypasses `dm-crypt` entirely. Runs flawlessly in completely unprivileged Docker/Podman containers.
 * 🌪️ **Hardware Accelerated:** Detects your architecture and aggressively utilizes CPU instructions (`AES-NI` for x86_64, `ARMv8 Crypto Extensions` for AArch64).
 * 🛡️ **`--plain` Compatibility:** Drop-in support for headerless XTS-AES (the modern standard) and CBC-AES (the old `cryptsetup` default).
-* 🦀 **Math-Aware Multi-Threading:** XTS encryption is split across all CPU cores instantly via Rust's `rayon`. *(Note: CBC encryption is mathematically sequential by definition and cannot be parallelized, but we optimize the hell out of the AES-NI pipeline anyway).*
+* 🦀 **Math-Aware Multi-Threading:** Sectors are split across all CPU cores via Rust's `rayon`, for both XTS and CBC-ESSIV. *(CBC chains block to block, but dm-crypt restarts the chain at every 512-byte sector, so sectors are independent of each other and parallelize just like XTS.)*
 * 🇺🇸 **Drain The Swamp:** Keep your cryptography in Ring 3.
 
 ## 📦 Installation
 
 ```bash
-cargo install nocap-crypt
+cargo install --git https://github.com/david-sterling/nocap-crypt nocap-crypt-cli
 ```
 Or build directly from source:
 ```bash
@@ -52,22 +52,34 @@ cargo build --release
 
 ## 🛠️ Usage
 
-### 1. The Standard Run (XTS)
-Encrypt a headerless volume fast and efficiently using modern XTS.
+### 0. Get a key
 ```bash
-nocap-crypt wrap ./target.sqfs --cipher xts-aes-256 --keyfile secret.key
+nocap-crypt keygen --output secret.key
+```
+
+### 1. The Standard Run (XTS)
+Encrypt a headerless volume fast and efficiently using modern XTS (`aes-xts-plain64`, AES-256, the default).
+```bash
+nocap-crypt image encrypt --input target.sqfs --output target.sqfs.enc --key-file secret.key
+```
+The paranoid Apu / Pepe UI is the default: it cycles through the Tech Deep State acronyms while your userspace cryptography bypasses Ring 0. Decrypt with `image decrypt` and the same flags. The ciphertext is padded to the alignment block and a headerless volume doesn't record its content length, so pass the length `image encrypt` printed to get the exact file back:
+```bash
+nocap-crypt image decrypt --input target.sqfs.enc --output target.sqfs --key-file secret.key --plaintext-len 157286400
 ```
 
 ### 2. The Legacy Mode (CBC)
 Need the classic `cryptsetup --plain` behavior with Cipher Block Chaining? We support that too.
+CBC takes a 32-byte key, not the 64-byte XTS one, so generate one for it.
 ```bash
-nocap-crypt wrap ./legacy_fs.ext4 --cipher cbc-aes-256 --keyfile secret.key
+nocap-crypt keygen --cipher aes-cbc-essiv:sha256 --output legacy.key
+nocap-crypt image encrypt --input legacy_fs.ext4 --output legacy_fs.ext4.enc \
+    --cipher aes-cbc-essiv:sha256 --key-file legacy.key
 ```
 
 ### 3. The Redpill (`--redpill`)
-Wake up, Anon. Enable the full paranoid Apu / Pepe UI matrix. Cycle through the Tech Deep State acronyms as your userspace cryptography bypasses Ring 0.
+Wake up, Anon. An easter egg, nothing more: it plays a short animation and touches no files.
 ```bash
-nocap-crypt wrap ./firmware.sqfs --redpill
+nocap-crypt --redpill
 ```
 
 ---
@@ -112,6 +124,47 @@ nocap-crypt --governance image encrypt --input target.sqfs --output target.sqfs.
 
 ### ⚖️ Official Lab Validation Disclaimer
 *(Legal Disclaimer: None of these NIST SP 800 claims have been validated by an official government laboratory. We did some basic testing on our end and the math checks out, but please don't sue us if Chad from Compliance asks for a literal FIPS certificate. We are a Pepe-themed CLI tool, sir. Furthermore, while `nocap-crypt` guarantees cryptographic execution, it cannot stop your frontend team from committing production AWS keys to public repositories. You're on your own for that one.)*
+
+---
+
+## ⚛️ Post-Quantum Note (Will a Quantum Computer Cook My Image?)
+
+Short answer: not through the cipher. Through your key handling, maybe.
+
+**The cipher is fine.** `nocap-crypt` only uses AES-256: `aes-xts-plain64` takes a 64-byte key (two AES-256 keys) and `aes-cbc-essiv:sha256` takes a 32-byte key. The best known quantum attack on a symmetric cipher is Grover's algorithm, which halves the effective key strength: AES-256 drops to roughly 128 bits of security. That is still out of reach, and Grover parallelizes badly, so the real-world cost is higher than the number suggests. This is why NIST did not standardize a "post-quantum block cipher": there is nothing to replace. CNSA 2.0 simply requires AES-256, which is what you already get here.
+
+**The NIST post-quantum standards are about keys, not bulk data.** FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA) replace RSA and elliptic curves, which Shor's algorithm breaks outright. `nocap-crypt` uses neither. The exposure is in whatever *you* use to move or store the key file.
+
+### Where to be careful: key management
+
+* **Generate, don't invent.** Use `nocap-crypt keygen` (OS CSPRNG, full 256-bit strength). A key derived from a passphrase is only as strong as the passphrase, with or without quantum computers. If you must, use a memory-hard KDF (Argon2id).
+* **Harvest now, decrypt later.** If the key ever travels wrapped with RSA or ECDH (classic TLS, PGP, an RSA-wrapped key blob), someone recording it today can unwrap it once a large quantum computer exists, and then decrypt the image. The image outlives the transport.
+* **Wrap keys with a hybrid KEM.** Use X25519 + ML-KEM-768 (for example the `X25519MLKEM768` group in TLS 1.3) so the wrap holds if either one survives. Wrapping under another AES-256 key (a KMS or HSM master key) is also fine.
+* **One key per image, rotate on a schedule.** It limits what a single leaked or later-broken wrap exposes.
+* **Sign what you ship.** XTS and CBC-ESSIV give confidentiality only; nobody, quantum or not, needs the key to corrupt ciphertext. Authenticate the image separately, see below.
+
+### Integrity: dm-verity and friends
+
+`nocap-crypt` does not authenticate anything, so pair it with an integrity layer. The usual one is dm-verity, and its post-quantum story has two halves:
+
+* **The hash tree is fine.** dm-verity is a Merkle tree over the image (SHA-256 by default). Grover leaves about 128 bits of preimage resistance, and quantum collision search has no practical edge over classical. SHA-512 is there if you want margin.
+* **The root-hash signature is the weak point.** It is a PKCS#7 signature, in practice RSA or ECDSA, and Shor breaks both. This is a forgery risk, not harvest-now-decrypt-later: it only bites once a quantum computer exists, but a device whose trust anchor is burned in today will still be in the field then.
+
+Where things stand (December 2026):
+
+* **Linux 7.0** added ML-DSA verification to the kernel's X.509/PKCS#7 code, first used for module signing (verify-only; signing needs OpenSSL 3.5+). **Linux 7.2** extended it to IMA/EVM.
+* dm-verity checks its root-hash signature through that same PKCS#7 verifier, so an ML-DSA-signed root hash should work on 7.0+. We have not tested this and found no documentation confirming it; test it on your kernel before you rely on it.
+* **Android 17** is adding ML-DSA to Android Verified Boot, the largest dm-verity deployment.
+* **systemd** (`systemd-repart`, `systemd-veritysetup`) documents PKCS#7 root-hash signatures only, with no post-quantum option yet.
+
+Recommendations and alternatives:
+
+* Keep dm-verity for read-only images; move the root-hash signature to ML-DSA where your kernel and tooling allow it, and use the hash-based LMS/XMSS (NIST SP 800-208) for bootloader and firmware roots of trust.
+* **composefs** (EROFS + fs-verity + overlayfs) is the alternative gaining ground: the image digest goes into a signed UKI. Same picture: the hashes are fine, the UKI's Secure Boot signature is still classical.
+* **fs-verity** is per-file and complements dm-verity on read-write filesystems; it is not a replacement.
+* **dm-integrity / authenticated encryption** uses a symmetric key, so there is no signature to break, but it needs a secret on the device and does not prove who built the image.
+
+**TL;DR:** the blocks are quantum-resistant, the envelope around your key and the signature on your root hash might not be. Guard the key file like it is the image, because it is.
 
 ---
 

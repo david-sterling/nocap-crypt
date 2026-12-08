@@ -42,9 +42,12 @@ pub struct Cli {
     /// Wins over every other flag below.
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
+    /// Informative human output. This is already the default, so the
+    /// flag changes nothing; it is accepted so a script can say what it
+    /// wants explicitly.
     #[arg(short = 'v', long, global = true)]
     verbose: bool,
-    /// Implies verbose; adds narration/explanations.
+    /// The default output plus narration explaining each step.
     #[arg(long, global = true)]
     didactic: bool,
     /// The Boss Key: sterile enterprise-log output, no MUGA/4chan UI,
@@ -57,6 +60,16 @@ pub struct Cli {
     /// subcommand is given — parameters sourced from NOCAP_CRYPT_*
     /// environment variables. Wins over --governance, --redpill, and
     /// --didactic (but not -q).
+    ///
+    /// Variables for the no-subcommand form. Required:
+    /// NOCAP_CRYPT_OPERATION (encrypt or decrypt), NOCAP_CRYPT_INPUT,
+    /// NOCAP_CRYPT_OUTPUT, NOCAP_CRYPT_KEY_FILE. Optional, same meaning
+    /// as the flag of the same name: NOCAP_CRYPT_CIPHER,
+    /// NOCAP_CRYPT_KEY_SIZE, NOCAP_CRYPT_KEY_FORMAT,
+    /// NOCAP_CRYPT_MAX_WORKERS, NOCAP_CRYPT_SMALL_FILE_THRESHOLD,
+    /// NOCAP_CRYPT_PIN_TO_SUBMISSION_THREAD; encrypt only:
+    /// NOCAP_CRYPT_ALIGN_BLOCK_SIZE, NOCAP_CRYPT_ALIGN_EXTRA_BLOCK;
+    /// decrypt only: NOCAP_CRYPT_PLAINTEXT_LEN.
     #[arg(long, global = true)]
     ci: bool,
     #[arg(long, value_enum, default_value = "text", global = true)]
@@ -64,7 +77,9 @@ pub struct Cli {
     #[arg(long, global = true)]
     no_color: bool,
 
-    /// Wake up, Neo.
+    /// Wake up, Neo. On its own, plays the easter egg and exits. Given
+    /// with a subcommand it changes nothing: the subcommand runs for
+    /// real, with the default (already meme) output.
     #[arg(long, global = true, hide = true)]
     redpill: bool,
 
@@ -148,7 +163,10 @@ pub fn run() {
 
     // The boss key and CI mode both win over the easter egg: neither
     // wants the meme UI slipping into a screenshot or a build log.
-    if cli.redpill && !cli.governance && !cli.ci {
+    // And it only ever replaces a run that had no work to do: with a
+    // subcommand present, exiting here would report success for an
+    // encrypt that never happened.
+    if redpill_replaces_run(&cli) {
         std::process::exit(redpill::run(cli.quiet).code());
     }
 
@@ -190,6 +208,13 @@ pub fn run() {
     }
 
     std::process::exit(exit.code());
+}
+
+/// Whether `--redpill` should play the easter egg *instead of* running
+/// anything: only when no subcommand was given, and never under
+/// `--governance`/`--ci`.
+fn redpill_replaces_run(cli: &Cli) -> bool {
+    cli.redpill && cli.command.is_none() && !cli.governance && !cli.ci
 }
 
 fn run_command(cli: &Cli, reporter: &dyn Reporter, json: bool, show_progress: bool) -> ExitCode {
@@ -262,6 +287,46 @@ fn run_from_env(reporter: &dyn Reporter, show_progress: bool, no_color: bool) ->
         Err(text) => {
             reporter.report(Event::Error { text });
             ExitCode::InvalidArgs
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redpill_alone_plays_the_easter_egg() {
+        let cli = Cli::parse_from(["nocap-crypt", "--redpill"]);
+        assert!(redpill_replaces_run(&cli));
+    }
+
+    /// Regression test: `--redpill` used to exit 0 after the fake
+    /// animation even with a subcommand, so `image encrypt ...
+    /// --redpill` wrote no output and reported success.
+    #[test]
+    fn redpill_never_replaces_a_real_subcommand() {
+        let cli = Cli::parse_from([
+            "nocap-crypt",
+            "image",
+            "encrypt",
+            "--input",
+            "in.img",
+            "--output",
+            "out.img",
+            "--key-file",
+            "k.key",
+            "--redpill",
+        ]);
+        assert!(!redpill_replaces_run(&cli));
+        assert!(cli.command.is_some());
+    }
+
+    #[test]
+    fn governance_and_ci_win_over_redpill() {
+        for flag in ["--governance", "--ci"] {
+            let cli = Cli::parse_from(["nocap-crypt", "--redpill", flag]);
+            assert!(!redpill_replaces_run(&cli), "{flag} must win");
         }
     }
 }
