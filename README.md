@@ -162,6 +162,57 @@ nocap-crypt --governance image encrypt --input target.sqfs --output target.sqfs.
 
 ---
 
+## 🔑 Where the Key Lives on the Device
+
+`nocap-crypt` takes the key as a plain file because that is the right shape on a build host, where the file sits in a vault or a CI secret. On the device it is the wrong shape. **Never store a plain key inside the rootfs, the initramfs or anywhere else on the same flash as the image.** A key beside its ciphertext is obfuscation: anyone who can dump the flash has both.
+
+dm-verity does not change this. It makes a rootfs tamper-evident, not secret, so a key file inside a verity-protected rootfs is perfectly authenticated and perfectly readable.
+
+### Preferred: the key never exists as a file
+
+Keep the key in hardware and let the kernel receive it without userspace ever seeing it:
+
+* **Arm TrustZone / OP-TEE trusted application.** The key is derived from, or wrapped by, the Hardware Unique Key burnt into the SoC fuses, which only the secure world can read. The trusted application releases it only after secure boot has verified the chain.
+* **Kernel trusted keys.** Linux exposes TPM 2.0, OP-TEE and NXP CAAM as *trust sources*: the key is created and sealed by the hardware, and Linux only ever holds an encrypted blob. dm-crypt can take such a key straight from the kernel keyring (`:<size>:trusted:<name>` or `:<size>:encrypted:<name>` in place of the hex key), so the plaintext key is never in a file or a process.
+* **TPM 2.0 sealing, a secure element, or the SoC vendor's key ladder**, where those are what the board has.
+
+In all of these the image key used on the build host is delivered to the device *wrapped* for that hardware, and unwrapped only inside it.
+
+### Last resort: a plain key file
+
+Use a key file on the device only when the hardware offers nothing above, and be honest about what it buys: protection against casual copying of the image in transit or from a download server, not against someone holding the device and a flash reader.
+
+### The legitimate case: per-device OTAs
+
+A plain *per-update* key is fine when every device gets its own. This is the idea behind Apple's personalized updates, which are worth copying in spirit. Apple does not encrypt an update per device; it **signs** it per device:
+
+1. The device sends the signing server its unique chip ID (ECID), a fresh random nonce and the measurements of the update it wants to install.
+2. The server checks the measurements against the versions it allows, adds the ECID, and signs the result.
+3. At boot, the chain checks the signature *and* that the ECID in it is this device's.
+
+The ECID means an authorization for one device is useless on another; the nonce means a saved authorization cannot be replayed later to downgrade. Every install needs the server.
+
+The same structure, applied to encryption with this tool:
+
+1. **Device identity.** At manufacturing, each device generates a key pair inside its TEE or secure element, or is given a symmetric key-encryption key there. The backend records the public key (or KEK) against the device ID.
+2. **Content key.** For each update, `nocap-crypt keygen` makes a fresh key and `image encrypt` uses it.
+3. **Wrap for one device.** The backend wraps that key for the target device: a hybrid KEM to its public key (see the post-quantum note), or AES Key Wrap under its KEK. These are the two methods the IETF SUIT firmware-encryption draft defines.
+4. **Personalized manifest.** The backend signs a manifest that binds the image's dm-verity root hash, the device ID, the version (for anti-rollback) and a nonce the device supplied.
+5. **On the device.** Secure boot verifies the manifest; the TEE unwraps the key and hands it to dm-crypt through the keyring. Nothing is written to the rootfs.
+
+Two ways to run step 2, with different costs:
+
+| | One ciphertext, per-device wrap | Per-device ciphertext |
+|---|---|---|
+| Content key | one per release | one per device per release |
+| Distribution | CDN-friendly: same image for all | unique download per device |
+| If one device's key leaks | that release's plaintext is exposed | only that device's copy |
+| Build cost | encrypt once | encrypt per device, which is where a fast userspace encryptor earns its keep |
+
+Sign the root hash of what is actually on flash (the ciphertext), so the device can authenticate an update before any key is released.
+
+---
+
 ## ⚛️ Post-Quantum Note (Will a Quantum Computer Cook My Image?)
 
 Short answer: not through the cipher. Through your key handling, maybe.
@@ -194,6 +245,7 @@ Where things stand (December 2026):
 
 Recommendations and alternatives:
 
+* dm-verity protects integrity, not secrecy: do not treat a verity-protected rootfs as a safe place for the volume key. See [Where the Key Lives on the Device](#-where-the-key-lives-on-the-device).
 * Keep dm-verity for read-only images; move the root-hash signature to ML-DSA where your kernel and tooling allow it, and use the hash-based LMS/XMSS (NIST SP 800-208) for bootloader and firmware roots of trust.
 * **composefs** (EROFS + fs-verity + overlayfs) is the alternative gaining ground: the image digest goes into a signed UKI. Same picture: the hashes are fine, the UKI's Secure Boot signature is still classical.
 * **fs-verity** is per-file and complements dm-verity on read-write filesystems; it is not a replacement.

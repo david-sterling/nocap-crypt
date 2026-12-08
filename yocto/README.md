@@ -140,7 +140,14 @@ ignores trailing padding, so nothing else is needed; for a raw payload,
 * The key *path* is part of the conversion command and therefore of the image
   task's signature. Two builders with the key in different places rebuild the
   image step; use the same path everywhere if that matters to you.
-* How the key reaches the device (provisioning, TPM, secure element) is
+* **Do not install the key file into the image.** No recipe in this layer
+  does, and yours should not either: a plain key in the rootfs or initramfs
+  sits next to the data it protects. On the device the key belongs in
+  hardware (an OP-TEE trusted application, kernel trusted keys, a TPM or a
+  secure element). A plain key file on the device is a last resort, or the
+  per-device OTA case. See "Where the Key Lives on the Device" in the main
+  README.
+* How the key reaches the device (provisioning, wrapping for the TEE) is
   outside this layer. See the post-quantum note in the main README for what to
   watch when a key is transported.
 
