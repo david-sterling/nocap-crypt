@@ -7,7 +7,6 @@ license-file.workspace = true
 [dependencies]
 aes = { workspace = true }
 xts-mode = { workspace = true }
-cbc = { workspace = true }
 sha2 = { workspace = true }
 cipher = { workspace = true }
 thiserror = { workspace = true }
