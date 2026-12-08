@@ -108,6 +108,12 @@ jobs:
         with:
           key: ${{ matrix.feature }}-${{ matrix.target }}
 
+      # The FIPS module's build runs Go programs. The Linux and Windows
+      # runner images carry Go; the macOS image does not.
+      - name: Install Go (macOS, FIPS)
+        if: runner.os == 'macOS' && matrix.feature == 'aws-lc-fips'
+        run: brew install go
+
       # An optimized FIPS build with GCC 15 or newer fails in the
       # delocation step; clang does not. Only switch where that applies:
       # with an older GCC the module builds as it is, and on the ARM
