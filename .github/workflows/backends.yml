@@ -171,12 +171,19 @@ jobs:
             '
           sudo chown -R "$(id -u):$(id -g)" target
 
+      # 32-bit ARM binaries run here under user-mode emulation.
+      - name: ARMv7 emulator
+        if: matrix.how == 'armv7'
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-user
+          echo "RUNNER_PREFIX=qemu-arm -L /usr/arm-linux-gnueabihf" >> "$GITHUB_ENV"
+
       - name: Run
-        if: matrix.how != 'armv7'
         shell: bash
         run: |
-          bin="target/$TARGET/release/nocap-crypt"
-          [ -f "$bin.exe" ] && bin="$bin.exe"
+          real="target/$TARGET/release/nocap-crypt"
+          [ -f "$real.exe" ] && real="$real.exe"
+          bin() { ${RUNNER_PREFIX:-} "$real" "$@"; }
           # On Windows the FIPS module is a DLL next to the build output,
           # not part of the executable: it has to be found at run time
           # (and would have to ship beside the binary).
@@ -187,14 +194,14 @@ jobs:
               PATH="$(cd "$(dirname "$dll")" && pwd):$PATH"
             fi
           fi
-          file "$bin" || true
-          "$bin" --version
-          "$bin" --version | grep -F "(xts: $FEATURE)"
+          file "$real" || true
+          bin --version
+          bin --version | grep -F "(xts: $FEATURE)"
           work=$(mktemp -d)
           head -c 20000001 /dev/urandom > "$work/in"
-          "$bin" -q keygen --output "$work/key"
-          "$bin" --ci --no-color image encrypt --input "$work/in" --output "$work/enc" --key-file "$work/key" | tee "$work/log"
-          "$bin" --ci --no-color image decrypt --input "$work/enc" --output "$work/out" --key-file "$work/key" --plaintext-len 20000001
+          bin -q keygen --output "$work/key"
+          bin --ci --no-color image encrypt --input "$work/in" --output "$work/enc" --key-file "$work/key" | tee "$work/log"
+          bin --ci --no-color image decrypt --input "$work/enc" --output "$work/out" --key-file "$work/key" --plaintext-len 20000001
           cmp "$work/in" "$work/out"
           if [ "$FEATURE" = "aws-lc-fips" ]; then
             grep -F 'FIPS mode: on' "$work/log"
