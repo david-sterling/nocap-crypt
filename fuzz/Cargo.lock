@@ -205,7 +205,6 @@ dependencies = [
  "cipher",
  "sha2",
  "thiserror",
- "xts-mode",
  "zeroize",
 ]
 
@@ -217,11 +216,13 @@ version = "0.0.5"
 name = "nocap-crypt-fuzz"
 version = "0.0.0"
 dependencies = [
+ "aes",
  "arbitrary",
  "libfuzzer-sys",
  "nocap-crypt-core",
  "nocap-crypt-keymgmt",
  "nocap-crypt-luks",
+ "xts-mode",
 ]
 
 [[package]]

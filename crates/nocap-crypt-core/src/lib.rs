@@ -9,8 +9,9 @@ pub mod cipher;
 pub mod cipherspec;
 pub mod engine;
 pub mod iv;
+pub mod xts;
 
 pub use cipher::KeyError;
 pub use cipherspec::{AesKeyBits, CipherMode, CipherSpec, CipherSpecError};
-pub use engine::{SectorEngine, SECTOR_SIZE};
+pub use engine::{SectorEngine, SECTOR_SIZE, XTS_BACKEND};
 pub use iv::{plain64_iv, IV_SECTOR_SIZE};

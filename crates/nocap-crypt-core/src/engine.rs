@@ -9,7 +9,6 @@
 use aes::{Aes128, Aes192, Aes256};
 use cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use sha2::{Digest, Sha256};
-use xts_mode::Xts128;
 
 use crate::cipher::KeyError;
 use crate::cipherspec::{AesKeyBits, CipherMode, CipherSpec};
@@ -27,9 +26,38 @@ pub const SECTOR_SIZE: usize = IV_SECTOR_SIZE as usize;
 // this file.
 #[allow(clippy::large_enum_variant)]
 pub enum XtsVariant {
-    Aes128(Xts128<Aes128>),
-    Aes192(Xts128<Aes192>),
-    Aes256(Xts128<Aes256>),
+    Aes128(Xts<Aes128>),
+    Aes192(Xts<Aes192>),
+    Aes256(Xts<Aes256>),
+}
+
+/// The AES-XTS implementation this build uses. The default is this
+/// crate's batched one ([`crate::xts`]); the `legacy-xts-mode` feature
+/// swaps in the `xts-mode` crate. Both produce the same bytes.
+#[cfg(not(feature = "legacy-xts-mode"))]
+type Xts<C> = crate::xts::BatchedXts<C>;
+#[cfg(feature = "legacy-xts-mode")]
+type Xts<C> = xts_mode::Xts128<C>;
+
+/// Which XTS implementation was compiled in, for diagnostics.
+#[cfg(not(feature = "legacy-xts-mode"))]
+pub const XTS_BACKEND: &str = "batched";
+#[cfg(feature = "legacy-xts-mode")]
+pub const XTS_BACKEND: &str = "xts-mode";
+
+macro_rules! xts_crypt {
+    ($xts:expr, $first_sector:expr, $buf:expr, encrypt) => {{
+        #[cfg(not(feature = "legacy-xts-mode"))]
+        $xts.encrypt_sectors($first_sector, $buf);
+        #[cfg(feature = "legacy-xts-mode")]
+        $xts.encrypt_area($buf, SECTOR_SIZE, $first_sector as u128, tweak_fn);
+    }};
+    ($xts:expr, $first_sector:expr, $buf:expr, decrypt) => {{
+        #[cfg(not(feature = "legacy-xts-mode"))]
+        $xts.decrypt_sectors($first_sector, $buf);
+        #[cfg(feature = "legacy-xts-mode")]
+        $xts.decrypt_area($buf, SECTOR_SIZE, $first_sector as u128, tweak_fn);
+    }};
 }
 
 // Only AES-256 is reachable: `CipherSpec::with_aes_bits` rejects any
@@ -47,6 +75,7 @@ pub enum SectorEngine {
     CbcEssiv(CbcEssivVariant),
 }
 
+#[cfg(feature = "legacy-xts-mode")]
 fn tweak_fn(sector_index: u128) -> cipher::Array<u8, cipher::consts::U16> {
     plain64_iv(sector_index as u64).into()
 }
@@ -72,15 +101,15 @@ impl SectorEngine {
                 let half = key.len() / 2;
                 let (k1, k2) = key.split_at(half);
                 let variant = match spec.aes_bits {
-                    AesKeyBits::Bits128 => XtsVariant::Aes128(Xts128::new(
+                    AesKeyBits::Bits128 => XtsVariant::Aes128(Xts::new(
                         Aes128::new(k1.try_into().expect("key half length validated above")),
                         Aes128::new(k2.try_into().expect("key half length validated above")),
                     )),
-                    AesKeyBits::Bits192 => XtsVariant::Aes192(Xts128::new(
+                    AesKeyBits::Bits192 => XtsVariant::Aes192(Xts::new(
                         Aes192::new(k1.try_into().expect("key half length validated above")),
                         Aes192::new(k2.try_into().expect("key half length validated above")),
                     )),
-                    AesKeyBits::Bits256 => XtsVariant::Aes256(Xts128::new(
+                    AesKeyBits::Bits256 => XtsVariant::Aes256(Xts::new(
                         Aes256::new(k1.try_into().expect("key half length validated above")),
                         Aes256::new(k2.try_into().expect("key half length validated above")),
                     )),
@@ -122,15 +151,9 @@ impl SectorEngine {
         assert_eq!(buf.len() % SECTOR_SIZE, 0, "buffer must be sector-aligned");
         match self {
             SectorEngine::Xts(variant) => match variant {
-                XtsVariant::Aes128(xts) => {
-                    xts.encrypt_area(buf, SECTOR_SIZE, first_sector as u128, tweak_fn)
-                }
-                XtsVariant::Aes192(xts) => {
-                    xts.encrypt_area(buf, SECTOR_SIZE, first_sector as u128, tweak_fn)
-                }
-                XtsVariant::Aes256(xts) => {
-                    xts.encrypt_area(buf, SECTOR_SIZE, first_sector as u128, tweak_fn)
-                }
+                XtsVariant::Aes128(xts) => xts_crypt!(xts, first_sector, buf, encrypt),
+                XtsVariant::Aes192(xts) => xts_crypt!(xts, first_sector, buf, encrypt),
+                XtsVariant::Aes256(xts) => xts_crypt!(xts, first_sector, buf, encrypt),
             },
             SectorEngine::CbcEssiv(variant) => {
                 cbc_essiv_crypt_range(variant, first_sector, buf, true)
@@ -144,15 +167,9 @@ impl SectorEngine {
         assert_eq!(buf.len() % SECTOR_SIZE, 0, "buffer must be sector-aligned");
         match self {
             SectorEngine::Xts(variant) => match variant {
-                XtsVariant::Aes128(xts) => {
-                    xts.decrypt_area(buf, SECTOR_SIZE, first_sector as u128, tweak_fn)
-                }
-                XtsVariant::Aes192(xts) => {
-                    xts.decrypt_area(buf, SECTOR_SIZE, first_sector as u128, tweak_fn)
-                }
-                XtsVariant::Aes256(xts) => {
-                    xts.decrypt_area(buf, SECTOR_SIZE, first_sector as u128, tweak_fn)
-                }
+                XtsVariant::Aes128(xts) => xts_crypt!(xts, first_sector, buf, decrypt),
+                XtsVariant::Aes192(xts) => xts_crypt!(xts, first_sector, buf, decrypt),
+                XtsVariant::Aes256(xts) => xts_crypt!(xts, first_sector, buf, decrypt),
             },
             SectorEngine::CbcEssiv(variant) => {
                 cbc_essiv_crypt_range(variant, first_sector, buf, false)

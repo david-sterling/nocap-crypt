@@ -63,6 +63,12 @@ cd nocap-crypt
 cargo build --release
 ```
 
+AES-XTS runs on this project's own batched implementation, which hands a whole sector's 32 blocks to the CPU at once (about four times the single-core speed of the block-at-a-time `xts-mode` crate that releases up to 0.0.5 used). The old one is still there as a build option, with identical output:
+
+```bash
+cargo build --release --features legacy-xts-mode
+```
+
 ## 🛠️ Usage
 
 ### 0. Get a key

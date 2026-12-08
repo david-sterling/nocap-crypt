@@ -13,6 +13,9 @@ arbitrary = { version = "1", features = ["derive"] }
 nocap-crypt-core = { path = "../crates/nocap-crypt-core" }
 nocap-crypt-keymgmt = { path = "../crates/nocap-crypt-keymgmt" }
 nocap-crypt-luks = { path = "../crates/nocap-crypt-luks" }
+# Reference implementations for the xts_differential target.
+aes = "0.9"
+xts-mode = "0.6"
 
 # Kept out of the main workspace: cargo-fuzz needs nightly + libFuzzer.
 [workspace]
@@ -47,6 +50,13 @@ bench = false
 [[bin]]
 name = "sector_roundtrip"
 path = "fuzz_targets/sector_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xts_differential"
+path = "fuzz_targets/xts_differential.rs"
 test = false
 doc = false
 bench = false

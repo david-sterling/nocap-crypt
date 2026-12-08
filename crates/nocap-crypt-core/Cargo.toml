@@ -6,13 +6,21 @@ license-file.workspace = true
 
 [dependencies]
 aes = { workspace = true }
-xts-mode = { workspace = true }
+xts-mode = { workspace = true, optional = true }
 sha2 = { workspace = true }
 cipher = { workspace = true }
 zeroize = { workspace = true }
 thiserror = { workspace = true }
 
+[features]
+# Use the `xts-mode` crate for AES-XTS, as releases up to 0.0.5 did, in
+# place of this crate's batched implementation. Same output, several
+# times slower; kept as a fallback and as an independent reference.
+legacy-xts-mode = ["dep:xts-mode"]
+
 [dev-dependencies]
+# Always available to tests: the batched XTS is checked against it.
+xts-mode = { workspace = true }
 hex = "0.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
