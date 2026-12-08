@@ -15,10 +15,11 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=6fc823a2927e2b8f47e52f49f473b09f"
 
 SRC_URI = "git://github.com/david-sterling/nocap-crypt.git;protocol=https;branch=main"
 
-# RELEASE: set this to the commit the v0.0.5 tag points at, and
-# regenerate nocap-crypt-crates.inc if Cargo.lock changed since.
-# Until the tag exists this is the commit that set the version to 0.0.5.
-SRCREV = "850bd3ff7cdf65aee745f045a1d28b2175fe97f5"
+# The 0.0.5 release tree. The v0.0.5 tag is the commit right after this
+# one; the two differ only under yocto/, because a
+# commit cannot contain its own hash. When bumping, also regenerate
+# nocap-crypt-crates.inc if Cargo.lock changed.
+SRCREV = "76e15baf006d3499ff387e634ea9823bd49aaee5"
 
 inherit cargo cargo-update-recipe-crates
 

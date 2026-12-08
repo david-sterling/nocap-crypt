@@ -159,6 +159,6 @@ ignores trailing padding, so nothing else is needed; for a raw payload,
    `bitbake -c update_crates nocap-crypt`.
 3. If `LICENSE` changed, update the `md5` in `LIC_FILES_CHKSUM`.
 
-For 0.0.5 the `SRCREV` in this directory is the commit that set the version to
-0.0.5 on `main`; it must be moved to the `v0.0.5` tag commit once that tag
-exists.
+A recipe that lives in the repository it builds cannot name its own commit,
+so `SRCREV` points at the commit just before the release tag. The two trees
+differ only under `yocto/`; the Rust sources are identical.
