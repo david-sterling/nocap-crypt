@@ -51,7 +51,7 @@ jobs:
           tool: cargo-fuzz
 
       - name: Restore corpus
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
@@ -76,3 +76,44 @@ jobs:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
+
+      # Saved even when the fuzzer found a crash: the inputs it discovered
+      # on the way are what let the next run get back there quickly. Not
+      # on pull requests, so an unmerged change can't seed main's corpus.
+      - name: Save corpus
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+  # A red nightly run is easy to miss in the Actions tab. Open an issue,
+  # or add a comment to the one already open, so it lands in the tracker.
+  # PR and push failures already show on the PR / commit, so only the
+  # schedule reports here.
+  report:
+    name: report nightly failure
+    needs: fuzz
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Nightly fuzzing found a failure
+        run: |
+          body="The scheduled fuzz run failed on \`${GITHUB_SHA}\`: ${RUN_URL}
+
+          The failing target's job log has the stack trace, and its crash input is attached to the run as the \`fuzz-artifacts-<target>\` artifact (kept 90 days). Reproduce from \`fuzz/\` with:
+
+              cargo fuzz run <target> <crash-file>"
+          existing=$(gh issue list --state open --search "in:title \"${TITLE}\"" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi
