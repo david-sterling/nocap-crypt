@@ -42,7 +42,7 @@ def main():
            "--filter-platform", args.target]
     if args.features:
         cmd += ["--features", ",".join(f"nocap-crypt-cli/{f}" for f in args.features.split(","))]
-    meta = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
+    meta = json.loads(subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8").stdout)
 
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
