@@ -48,7 +48,7 @@ Prebuilt binaries are attached to every [release](https://github.com/david-sterl
 | `nocap-crypt-linux-x86_64`, `nocap-crypt-linux-arm64` | Linked against glibc, for distributions at least as new as the build runner (Ubuntu 24.04) | AWS-LC |
 | `nocap-crypt-macos-arm64` | Apple Silicon | AWS-LC |
 | `nocap-crypt-windows-x86_64` | Windows | AWS-LC |
-| the six above with `-fips` appended | Same platforms, AES-256-XTS done inside the AWS-LC FIPS module. On Windows the module is a DLL shipped in the same archive; keep it beside the executable. | AWS-LC FIPS module |
+| the six above with `-fips` appended | Same platforms, AES-256-XTS done inside the AWS-LC FIPS module. On Windows and macOS the module is a separate library (a DLL / a dylib) shipped in the same archive; keep it beside the executable. | AWS-LC FIPS module |
 | `nocap-crypt-linux-armv7` | 32-bit ARM, glibc | **batched Rust** (a different backend) |
 
 From 0.0.6 on, the release binaries use AWS-LC for AES-256-XTS, and each has a `-fips` twin. The ARMv7 binary is the exception: it uses this project's own Rust implementation, because the FIPS module does not exist for 32-bit ARM and the ARMv7 AWS-LC build is not run-tested in CI. There is no ARMv7 `-fips` asset.

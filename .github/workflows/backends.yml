@@ -194,6 +194,14 @@ jobs:
               PATH="$(cd "$(dirname "$dll")" && pwd):$PATH"
             fi
           fi
+          # Same on macOS: the FIPS module is a dylib.
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            dylib=$(find target -name "*crypto*.dylib" | head -n 1 || true)
+            if [ -n "$dylib" ]; then
+              echo "module dylib: $dylib"
+              export DYLD_LIBRARY_PATH="$(cd "$(dirname "$dylib")" && pwd)"
+            fi
+          fi
           file "$real" || true
           bin --version
           bin --version | grep -F "(xts: $FEATURE)"
