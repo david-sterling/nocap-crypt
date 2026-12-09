@@ -656,8 +656,19 @@ fn run_encrypt_impl(
         });
     }
     let hw = nocap_crypt_sysinfo::detect_hw_accel();
+    #[allow(unused_mut)]
+    let mut hw_description = hw.active_path_description.clone();
+    // sysinfo describes the Rust AES code. Where that runs in software
+    // (64-bit ARM), a build with AWS-LC still does AES-256-XTS with the
+    // CPU's AES instructions; say so rather than report "software".
+    #[cfg(any(feature = "aws-lc", feature = "aws-lc-fips"))]
+    if !hw.crypto_backend_uses_hardware && hw.cpu_supports_aes_extensions {
+        hw_description = format!(
+            "AES-256-XTS: AWS-LC, using the CPU's AES instructions; other modes: {hw_description}"
+        );
+    }
     reporter.report(Event::HardwareAccelPath {
-        description: hw.active_path_description.clone(),
+        description: hw_description,
     });
 
     let engine = build_engine(spec, &key, reporter)?;

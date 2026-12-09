@@ -35,13 +35,8 @@ pub enum XtsVariant {
     Aes256AwsLc(crate::xts_awslc::AwsLcXts256),
 }
 
-/// The AES-XTS implementation this build uses. The default is this
-/// crate's batched one ([`crate::xts`]); the `legacy-xts-mode` feature
-/// swaps in the `xts-mode` crate. Both produce the same bytes.
-#[cfg(not(feature = "legacy-xts-mode"))]
+/// The Rust AES-XTS implementation: this crate's batched one.
 type Xts<C> = crate::xts::BatchedXts<C>;
-#[cfg(feature = "legacy-xts-mode")]
-type Xts<C> = xts_mode::Xts128<C>;
 
 /// Which XTS implementation was compiled in, for diagnostics. With
 /// either AWS-LC feature, AWS-LC handles AES-256 and the Rust code the
@@ -50,32 +45,16 @@ type Xts<C> = xts_mode::Xts128<C>;
 pub const XTS_BACKEND: &str = "aws-lc-fips";
 #[cfg(all(feature = "aws-lc", not(feature = "aws-lc-fips")))]
 pub const XTS_BACKEND: &str = "aws-lc";
-#[cfg(all(
-    not(feature = "aws-lc"),
-    not(feature = "aws-lc-fips"),
-    not(feature = "legacy-xts-mode")
-))]
+#[cfg(not(any(feature = "aws-lc", feature = "aws-lc-fips")))]
 pub const XTS_BACKEND: &str = "batched";
-#[cfg(all(
-    not(feature = "aws-lc"),
-    not(feature = "aws-lc-fips"),
-    feature = "legacy-xts-mode"
-))]
-pub const XTS_BACKEND: &str = "xts-mode";
 
 macro_rules! xts_crypt {
-    ($xts:expr, $first_sector:expr, $buf:expr, encrypt) => {{
-        #[cfg(not(feature = "legacy-xts-mode"))]
-        $xts.encrypt_sectors($first_sector, $buf);
-        #[cfg(feature = "legacy-xts-mode")]
-        $xts.encrypt_area($buf, SECTOR_SIZE, $first_sector as u128, tweak_fn);
-    }};
-    ($xts:expr, $first_sector:expr, $buf:expr, decrypt) => {{
-        #[cfg(not(feature = "legacy-xts-mode"))]
-        $xts.decrypt_sectors($first_sector, $buf);
-        #[cfg(feature = "legacy-xts-mode")]
-        $xts.decrypt_area($buf, SECTOR_SIZE, $first_sector as u128, tweak_fn);
-    }};
+    ($xts:expr, $first_sector:expr, $buf:expr, encrypt) => {
+        $xts.encrypt_sectors($first_sector, $buf)
+    };
+    ($xts:expr, $first_sector:expr, $buf:expr, decrypt) => {
+        $xts.decrypt_sectors($first_sector, $buf)
+    };
 }
 
 // Only AES-256 is reachable: `CipherSpec::with_aes_bits` rejects any
@@ -91,11 +70,6 @@ pub enum CbcEssivVariant {
 pub enum SectorEngine {
     Xts(XtsVariant),
     CbcEssiv(CbcEssivVariant),
-}
-
-#[cfg(feature = "legacy-xts-mode")]
-fn tweak_fn(sector_index: u128) -> cipher::Array<u8, cipher::consts::U16> {
-    plain64_iv(sector_index as u64).into()
 }
 
 impl SectorEngine {

@@ -548,7 +548,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "nocap-crypt-bench"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "nocap-crypt-blockio",
  "nocap-crypt-core",
@@ -561,14 +561,14 @@ dependencies = [
 
 [[package]]
 name = "nocap-crypt-blockio"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "nocap-crypt-cli"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "nocap-crypt-core"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "aes",
  "aws-lc-fips-sys",
@@ -610,11 +610,11 @@ dependencies = [
 
 [[package]]
 name = "nocap-crypt-entropy"
-version = "0.0.5"
+version = "0.1.0"
 
 [[package]]
 name = "nocap-crypt-keymgmt"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "base64",
  "hex",
@@ -628,21 +628,21 @@ dependencies = [
 
 [[package]]
 name = "nocap-crypt-luks"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "nocap-crypt-core",
 ]
 
 [[package]]
 name = "nocap-crypt-sysinfo"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nocap-crypt-ui"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "rand",
  "serde",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "nocap-crypt-worker"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "nocap-crypt-blockio",
  "nocap-crypt-core",

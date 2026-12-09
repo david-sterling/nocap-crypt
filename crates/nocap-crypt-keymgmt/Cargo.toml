@@ -13,3 +13,8 @@ rand = { workspace = true }
 hex = { workspace = true }
 base64 = { workspace = true }
 zeroize = { workspace = true }
+
+[features]
+# Generate keys with the AWS-LC FIPS module's DRBG in place of the
+# operating system's generator. Set by the CLI's `aws-lc-fips` feature.
+aws-lc-fips = ["nocap-crypt-core/aws-lc-fips"]

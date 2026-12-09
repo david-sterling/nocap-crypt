@@ -39,6 +39,18 @@ pub fn fips_mode() -> bool {
     unsafe { ffi::FIPS_mode() == 1 }
 }
 
+/// Fill `buf` from AWS-LC's random generator. In the `aws-lc-fips`
+/// build that is the FIPS module's approved DRBG (CTR-DRBG, seeded by
+/// the module's own entropy source), which is where a key has to come
+/// from for its generation to count as done inside the module. Returns
+/// false if the generator reports failure; the buffer must then not be
+/// used.
+pub fn random_bytes(buf: &mut [u8]) -> bool {
+    // SAFETY: `buf` is a valid writable region of exactly `buf.len()`
+    // bytes for the duration of the call.
+    unsafe { ffi::RAND_bytes(buf.as_mut_ptr(), buf.len()) == 1 }
+}
+
 /// The linked library's own description of itself, which includes its
 /// AWS-LC version (and `FIPS` for the FIPS module). This is what to
 /// compare against a CMVP certificate.
