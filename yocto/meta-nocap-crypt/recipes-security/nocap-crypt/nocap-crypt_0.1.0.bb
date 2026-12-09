@@ -20,7 +20,7 @@ SRC_URI = "git://github.com/david-sterling/nocap-crypt.git;protocol=https;branch
 # then the all-zero value makes do_fetch fail rather than build some
 # other revision under this version. When bumping, also regenerate
 # nocap-crypt-crates.inc if Cargo.lock changed.
-SRCREV = "0000000000000000000000000000000000000000"
+SRCREV = "724335df84a9e983158a3c2bdf2696e1b3535d45"
 
 inherit cargo cargo-update-recipe-crates
 
