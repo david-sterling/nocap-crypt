@@ -28,9 +28,9 @@ zeroize = "1"
 xts-mode = "0.6"
 # Optional AES-XTS backend (the `aws-lc` feature of nocap-crypt-core).
 aws-lc-sys = "0.47"
-# The same, on the AWS-LC FIPS module (feature `aws-lc-fips`). 0.13 is the
-# AWS-LC FIPS 3.x line.
-aws-lc-fips-sys = "0.13"
+# The same, on the AWS-LC FIPS module (feature `aws-lc-fips`). 0.14 is the
+# AWS-LC FIPS 4.x line (0.13 was 3.x).
+aws-lc-fips-sys = "0.14"
 sha2 = "0.11"
 cipher = "0.5"
 rayon = "1.10"

@@ -123,7 +123,7 @@ The release binaries use `aws-lc` and, for the `-fips` assets, `aws-lc-fips` (AR
 **What the FIPS build is, and is not.** With `aws-lc-fips`, every AES-256-XTS operation is performed by the AWS-LC FIPS module, and each run logs the module's own version and mode:
 
 ```
-[INFO ] AES-XTS provider: AWS-LC FIPS 3.6.0 (FIPS mode: on)
+[INFO ] AES-XTS provider: AWS-LC FIPS 4.2.0 (FIPS mode: on)
 ```
 
 That is evidence of *which module did the cryptography*. It is not a certificate for `nocap-crypt`:

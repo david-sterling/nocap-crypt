@@ -119,6 +119,15 @@ jobs:
 
       # Also for the Alpine builds: the host's cargo reads the dependency
       # graph for the licence file.
+      # A restored build cache can still hold the module library of an
+      # older aws-lc-fips-sys; look for the one this lock file builds.
+      - name: FIPS module library version
+        shell: bash
+        run: |
+          ver=$(sed -n '/^name = "aws-lc-fips-sys"/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock | tr . _)
+          [ -n "$ver" ]
+          echo "MODULE_VER=$ver" >> "$GITHUB_ENV"
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -170,6 +179,12 @@ jobs:
             -e CC=clang -e CXX=clang++ \
             rust:alpine sh -euc '
               apk add --no-cache build-base clang clang-dev cmake go perl linux-headers >/dev/null
+              # AWS-LC FIPS 4.2.0 does not assemble with clang on ARM64
+              # (aws/aws-lc#2920: a string ends up out of reach of an
+              # adr instruction); GCC builds it.
+              if [ "$FEATURE" = aws-lc-fips ] && [ "$(uname -m)" = aarch64 ]; then
+                unset CC CXX; cc --version | head -n 1
+              fi
               cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
             '
           sudo chown -R "$(id -u):$(id -g)" target
@@ -184,11 +199,11 @@ jobs:
           bin="target/$TARGET/release/$BIN_NAME"
           [ -f "$bin.exe" ] && bin="$bin.exe"
           if [ "$RUNNER_OS" = "Windows" ]; then
-            dll=$(find "target/$TARGET/release" -name "*crypto*.dll" | head -n 1 || true)
+            dll=$(find "target/$TARGET/release" -name "*_${MODULE_VER}_crypto.dll" | head -n 1 || true)
             [ -n "$dll" ] && PATH="$(cd "$(dirname "$dll")" && pwd):$PATH"
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
-            dylib=$(find "target/$TARGET/release" -name "*crypto*.dylib" | head -n 1 || true)
+            dylib=$(find "target/$TARGET/release" -name "*_${MODULE_VER}_crypto.dylib" | head -n 1 || true)
             [ -n "$dylib" ] && export DYLD_LIBRARY_PATH="$(cd "$(dirname "$dylib")" && pwd)"
           fi
           "$bin" --version
@@ -233,7 +248,7 @@ jobs:
           # executable.
           module=""
           if [ "$BACKEND" = "aws-lc-fips" ] && [ "$RUNNER_OS" = "Windows" ]; then
-            module=$(find "target/$TARGET/release" -name "*crypto*.dll" | head -n 1)
+            module=$(find "target/$TARGET/release" -name "*_${MODULE_VER}_crypto.dll" | head -n 1)
             [ -n "$module" ] || { echo "::error::FIPS module DLL not found"; exit 1; }
             cp "$module" "$ASSET/"
           fi
@@ -242,7 +257,7 @@ jobs:
           # invalidates the ad-hoc signature arm64 requires), and prove
           # the packaged pair runs with no environment help.
           if [ "$BACKEND" = "aws-lc-fips" ] && [ "$RUNNER_OS" = "macOS" ]; then
-            module=$(find "target/$TARGET/release" -name "*crypto*.dylib" | head -n 1)
+            module=$(find "target/$TARGET/release" -name "*_${MODULE_VER}_crypto.dylib" | head -n 1)
             [ -n "$module" ] || { echo "::error::FIPS module dylib not found"; exit 1; }
             cp "$module" "$ASSET/"
             install_name_tool -add_rpath @executable_path "$packaged"

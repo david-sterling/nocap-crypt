@@ -94,6 +94,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A restored build cache can still hold the module library of an
+      # older aws-lc-fips-sys; look for the one this lock file builds.
+      - name: FIPS module library version
+        shell: bash
+        run: |
+          ver=$(sed -n '/^name = "aws-lc-fips-sys"/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock | tr . _)
+          [ -n "$ver" ]
+          echo "MODULE_VER=$ver" >> "$GITHUB_ENV"
+
       - name: Install Rust
         if: matrix.how != 'alpine'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -163,6 +172,12 @@ jobs:
             -e CC=clang -e CXX=clang++ \
             rust:alpine sh -euc '
               apk add --no-cache build-base clang clang-dev cmake go perl linux-headers >/dev/null
+              # AWS-LC FIPS 4.2.0 does not assemble with clang on ARM64
+              # (aws/aws-lc#2920: a string ends up out of reach of an
+              # adr instruction); GCC builds it.
+              if [ "$FEATURE" = aws-lc-fips ] && [ "$(uname -m)" = aarch64 ]; then
+                unset CC CXX; cc --version | head -n 1
+              fi
               clang --version | head -n 1; cmake --version | head -n 1; go version; rustc -vV | grep host
               cargo build --release --locked -p nocap-crypt-cli --target "$TARGET" --features "$FEATURE"
             '
@@ -185,7 +200,7 @@ jobs:
           # not part of the executable: it has to be found at run time
           # (and would have to ship beside the binary).
           if [ "$RUNNER_OS" = "Windows" ]; then
-            dll=$(find target -name "*crypto*.dll" | head -n 1 || true)
+            dll=$(find target -name "*_${MODULE_VER}_crypto.dll" | head -n 1 || true)
             if [ -n "$dll" ]; then
               echo "module DLL: $dll"
               PATH="$(cd "$(dirname "$dll")" && pwd):$PATH"
@@ -193,7 +208,7 @@ jobs:
           fi
           # Same on macOS: the FIPS module is a dylib.
           if [ "$RUNNER_OS" = "macOS" ]; then
-            dylib=$(find target -name "*crypto*.dylib" | head -n 1 || true)
+            dylib=$(find target -name "*_${MODULE_VER}_crypto.dylib" | head -n 1 || true)
             if [ -n "$dylib" ]; then
               echo "module dylib: $dylib"
               export DYLD_LIBRARY_PATH="$(cd "$(dirname "$dylib")" && pwd)"
