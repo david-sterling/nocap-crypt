@@ -15,12 +15,12 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=6fc823a2927e2b8f47e52f49f473b09f"
 
 SRC_URI = "git://github.com/david-sterling/nocap-crypt.git;protocol=https;branch=main"
 
-# The commit the v0.1.0 tag points at. A tag cannot name the commit that
+# The commit the v0.2.0 tag points at. A tag cannot name the commit that
 # contains it, so this is filled in right after the tag is made; until
 # then the all-zero value makes do_fetch fail rather than build some
 # other revision under this version. When bumping, also regenerate
 # nocap-crypt-crates.inc if Cargo.lock changed.
-SRCREV = "724335df84a9e983158a3c2bdf2696e1b3535d45"
+SRCREV = "0000000000000000000000000000000000000000"
 
 inherit cargo cargo-update-recipe-crates
 

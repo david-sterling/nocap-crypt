@@ -1,6 +1,6 @@
 # nocap-crypt for Yocto / OpenEmbedded
 
-`meta-nocap-crypt` is a small layer that builds `nocap-crypt` 0.1.0 with the
+`meta-nocap-crypt` is a small layer that builds `nocap-crypt` 0.2.0 with the
 standard `cargo` class and adds an image conversion type, so an image can be
 encrypted as a normal step of the build, on the build host, without root, a
 loop device or `dm-crypt`.
@@ -19,8 +19,8 @@ yocto/meta-nocap-crypt/
 ├── conf/layer.conf
 ├── classes/nocap-crypt-image.bbclass          image conversion type "nocap"
 └── recipes-security/nocap-crypt/
-    ├── nocap-crypt_0.1.0.bb                   target, native and nativesdk
-    └── nocap-crypt-crates.inc                 115 crates.io dependencies, with checksums
+    ├── nocap-crypt_0.2.0.bb                   target, native and nativesdk
+    └── nocap-crypt-crates.inc                 111 crates.io dependencies, with checksums
 ```
 
 ## Requirements
