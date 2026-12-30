@@ -57,7 +57,7 @@ All of them produce the same bytes. Every archive has a `BUILD-INFO.txt` naming 
 
 ```console
 $ nocap-crypt --version
-nocap-crypt 0.1.0 (xts: aws-lc)
+nocap-crypt 0.2.0 (xts: aws-lc)
 ```
 
 Each archive also contains:
